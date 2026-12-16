@@ -1,5 +1,5 @@
 import { api } from "../services/api.js";
-import { esc } from "./ChannelGrid.js";
+import { esc } from "./ChannelGrid.js?v=4";
 
 const ICONS = {
   back: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
@@ -15,20 +15,33 @@ export class MediaPlayer {
   constructor(el, { onClose }) {
     this.el = el; this.onClose = onClose; this.hls = null; this.hideTimer = null;
     this.retryTimer = null; this.statusTimer = null; this.retries = 0; this.isLoading = false;
+    // Se registra una sola vez: el elemento #player es persistente entre canales.
+    this.el.addEventListener("keydown", e => this.#navigateControls(e));
   }
   get isOpen() { return !this.el.hidden; }
 
   open(channel, info) {
     this.channel = channel; this.retries = 0;
+    const title = channel.type === "series" && channel.series
+      ? `${channel.series} · ${channel.name}`
+      : channel.name;
+    const badge = channel.type === "series"
+      ? "SERIE"
+      : channel.type === "vod" ? "VOD" : "EN VIVO";
+    const episodeInfo = channel.type === "series"
+      && channel.season != null
+      && channel.episode != null
+      ? `Temporada ${channel.season} · Capítulo ${channel.episode}`
+      : channel.group;
     this.el.hidden = false;
-    this.el.innerHTML = `<video autoplay playsinline></video>
+    this.el.innerHTML = `<video autoplay playsinline preload="metadata"></video>
       <div class="player-ui">
         <div class="player-controls" aria-label="Controles del reproductor">
           <header class="player-topbar">
             <button type="button" class="control-btn home-btn" data-action="home" data-focus aria-label="Volver a la página principal">${ICONS.back}<span>Inicio</span></button>
             <div class="player-heading">
-              <div class="player-title-line"><h3>${esc(channel.name)}</h3><span class="live-badge">EN VIVO</span></div>
-              <p>${esc(info?.now?.title || channel.group)}</p>
+              <div class="player-title-line"><h3>${esc(title)}</h3><span class="live-badge">${badge}</span></div>
+              <p>${esc(info?.now?.title || episodeInfo)}</p>
             </div>
           </header>
           <div class="transport-controls">
@@ -72,31 +85,37 @@ export class MediaPlayer {
     this.el.onkeydown = () => this.#flashHud();
     this.#bindControls();
     this.#setLoading("Cargando canal…");
-    this.#load(api.streamUrl(channel.url));
+    this.#load(api.streamUrl(channel.url), channel.url);
     this.#flashHud();
     this.el.querySelector('[data-action="play"]').focus();
   }
 
+  #navigateControls(e) {
+    if (!e.target.matches?.(".player-controls button")) return;
+    const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!direction) return;
+    const current = e.target.getBoundingClientRect();
+    const center = [current.left + current.width / 2, current.top + current.height / 2];
+    const next = [...this.el.querySelectorAll(".player-controls [data-focus]:not(:disabled)")]
+      .filter(el => el !== e.target && el.getClientRects().length)
+      .map(el => {
+        const rect = el.getBoundingClientRect(), dx = rect.left + rect.width / 2 - center[0], dy = rect.top + rect.height / 2 - center[1];
+        return { el, along: direction[0] ? dx * direction[0] : dy * direction[1], across: direction[0] ? Math.abs(dy) : Math.abs(dx) };
+      })
+      .filter(item => item.along > 4)
+      .sort((a, b) => a.along + a.across * 2.5 - (b.along + b.across * 2.5))[0];
+    if (next) { e.preventDefault(); next.el.focus(); }
+  }
+
   #bindControls() {
     const v = this.video;
-    this.el.addEventListener("keydown", e => {
-      if (!e.target.matches(".player-controls button")) return;
-      const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-      if (!direction) return;
-      const current = e.target.getBoundingClientRect();
-      const center = [current.left + current.width / 2, current.top + current.height / 2];
-      const next = [...this.el.querySelectorAll(".player-controls [data-focus]:not(:disabled)")]
-        .filter(el => el !== e.target && el.getClientRects().length)
-        .map(el => {
-          const rect = el.getBoundingClientRect(), dx = rect.left + rect.width / 2 - center[0], dy = rect.top + rect.height / 2 - center[1];
-          return { el, along: direction[0] ? dx * direction[0] : dy * direction[1], across: direction[0] ? Math.abs(dy) : Math.abs(dx) };
-        })
-        .filter(item => item.along > 4)
-        .sort((a, b) => a.along + a.across * 2.5 - (b.along + b.across * 2.5))[0];
-      if (next) { e.preventDefault(); next.el.focus(); }
-    });
     this.el.querySelector('[data-action="home"]').onclick = () => this.close();
-    this.el.querySelector('[data-action="play"]').onclick = () => v.paused ? v.play().catch(() => {}) : v.pause();
+    this.el.querySelector('[data-action="play"]').onclick = () => {
+      if (v.paused) {
+        this.#clearStatus();
+        this.#requestPlay();
+      } else v.pause();
+    };
     this.el.querySelector('[data-action="back"]').onclick = () => this.#seekBy(-10);
     this.el.querySelector('[data-action="forward"]').onclick = () => this.#seekBy(10);
     this.el.querySelector('[data-action="volume"]').onclick = () => { v.muted = !v.muted; };
@@ -117,17 +136,28 @@ export class MediaPlayer {
     v.addEventListener("playing", () => this.#clearStatus());
     v.addEventListener("waiting", () => this.#setLoading("Cargando…"));
     v.addEventListener("stalled", () => this.#setLoading("Reconectando…"));
-    v.addEventListener("error", () => this.#showError("No se pudo reproducir este canal. Usa Inicio o Atrás para volver."));
+    v.addEventListener("error", () => {
+      const mediaError = v.error;
+      const errors = {
+        1: "La carga del video fue interrumpida.",
+        2: "Falló la conexión durante la carga del video.",
+        3: "Firefox no pudo decodificar el video o el audio.",
+        4: "Firefox no reconoce el formato o códec del archivo.",
+      };
+      console.error("MediaPlayer error", mediaError, v.currentSrc);
+      this.#showError(errors[mediaError?.code] || "No se pudo reproducir este video.");
+    });
     v.textTracks?.addEventListener?.("addtrack", () => this.#updateSubtitleOptions());
     v.addEventListener("loadedmetadata", () => this.#updateSubtitleOptions());
   }
 
-  #load(src) {
+  #load(src, originalUrl = "") {
     clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.#destroyHls();
     const v = this.video;
-    if (window.Hls?.isSupported()) {
+    const hlsUrl = /\.(?:m3u8?|m3u)(?:$|[?#])/i.test(originalUrl);
+    if (hlsUrl && window.Hls?.isSupported()) {
       this.hls = new Hls({ lowLatencyMode: true, maxBufferLength: 20 });
       this.hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => this.#updateSubtitleOptions());
       this.hls.on(Hls.Events.MANIFEST_PARSED, () => this.#updateQualityOptions());
@@ -146,10 +176,43 @@ export class MediaPlayer {
       });
       this.hls.on(Hls.Events.FRAG_LOADED, () => { this.retries = 0; });
       this.hls.loadSource(src); this.hls.attachMedia(v);
-    } else if (v.canPlayType("application/vnd.apple.mpegurl")) {
+    } else if (hlsUrl && v.canPlayType("application/vnd.apple.mpegurl")) {
       v.src = src;
-    } else this.#showError("Este navegador no soporta HLS. Usa Inicio o Atrás para volver.");
-    v.play?.().catch(() => {});
+    } else if (hlsUrl) this.#showError("Este navegador no soporta HLS. Usa Inicio o Atrás para volver.");
+    else v.src = src;
+    this.#requestPlay();
+  }
+
+  #requestPlay() {
+    const video = this.video;
+    const play = video?.play();
+    if (!play?.catch) return;
+    play.catch(error => {
+      if (!this.isOpen || this.video !== video) return;
+      console.warn("MediaPlayer play() rejected", error);
+      if (error.name === "NotAllowedError") {
+        this.#showPlaybackNotice("Firefox bloqueó el inicio automático. Pulsa Reproducir para iniciar el video.");
+      } else if (error.name === "AbortError" && video.paused) {
+        this.#showPlaybackNotice("La reproducción se interrumpió antes de iniciar. Pulsa Reproducir para intentarlo de nuevo.");
+      } else if (error.name !== "AbortError") {
+        this.#showPlaybackNotice(`No se pudo iniciar la reproducción (${error.name || "error"}).`);
+      }
+    });
+  }
+
+  #showPlaybackNotice(text) {
+    this.isLoading = false;
+    clearTimeout(this.statusTimer);
+    this.statusTimer = null;
+    this.el.classList.remove("is-loading");
+    const status = this.el.querySelector(".player-status");
+    const message = this.el.querySelector(".msg");
+    if (status) status.hidden = true;
+    if (message) {
+      message.hidden = false;
+      message.textContent = text;
+    }
+    this.#flashHud();
   }
 
   #setLoading(text) {
@@ -166,8 +229,8 @@ export class MediaPlayer {
     if (!wasLoading) {
       clearTimeout(this.statusTimer);
       this.statusTimer = setTimeout(() => {
-        this.#showError("El canal no responde. Usa Volver o Atrás para salir.");
-      }, 20000);
+        this.#showError("El video no comenzó a reproducirse. Comprueba la conexión o el formato y pulsa Reproducir para intentarlo de nuevo.");
+      }, 30000);
     }
     this.#flashHud();
   }

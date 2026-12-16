@@ -12,9 +12,8 @@ EPG_SOURCE="http://tu-servidor/guia.xml.gz" \
   uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 ```
 Abre `http://IP-DEL-SERVIDOR:8000` desde cualquier dispositivo de la LAN.
-Si no se define `M3U_SOURCE`, se usa `backend/data/lista_limpia.m3u` si existe; en caso contrario se carga el stream de prueba `backend/data/sample.m3u`.
-Las listas y enlaces personales están excluidos de Git. Para usar tu lista local, coloca los archivos fuente en `backend/data/` y ejecuta `python backend/data/filtro.py`; luego se usará la `lista_limpia.m3u` generada.
-Puedes reemplazarla definiendo `M3U_SOURCE` con otra ruta/URL; para elegir varias fuentes, sepáralas por `;`.
+Si no se define `M3U_SOURCE`, se combinan `backend/data/canales_activos.m3u` y `backend/data/peliculas_activas.m3u` (se eliminan entradas duplicadas); si ninguna existe, se carga `backend/data/sample.m3u`.
+Las listas y enlaces personales están excluidos de Git. Puedes reemplazar el origen local definiendo `M3U_SOURCE` con otra ruta o URL; para elegir varias fuentes, sepáralas por `;`.
 El contenido VOD se identifica
 por `tvg-type="movie"`, grupos como `VOD`/`Películas`, duración finita o rutas/extensiones típicas.
 Los grupos `Movies` con `tvg-id` se conservan como canales lineales para no confundir canales de cine con películas a demanda.

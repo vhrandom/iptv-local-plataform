@@ -14,7 +14,7 @@ export function ChannelGrid(channels, { favs, epg, view }) {
     const now = epg[c.id]?.now;
     return `<button class="card" data-focus data-id="${c.id}">
       ${favs.has(c.id) ? `<span class="star" title="Favorito">${favoriteIcon}</span>` : ""}
-      <span class="logo">${c.logo ? `<img src="${esc(c.logo)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</span>
+      <span class="logo">${c.logo ? `<img src="${esc(c.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>
       <span class="name">${esc(c.name)}</span>
       <span class="now">${esc(now?.title || c.group)}</span>
       ${now ? `<span class="bar"><i style="width:${pct(now)}%"></i></span>` : ""}

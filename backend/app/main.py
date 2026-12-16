@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from .api import channels, epg, proxy
-from .core.config import ROOT
+from .core.config import ROOT, settings
 from .core.db import init_db
 
 @asynccontextmanager
@@ -13,7 +13,7 @@ async def lifespan(_):
     yield
 
 app = FastAPI(title="IPTV Local", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=settings.CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 app.include_router(channels.router)
 app.include_router(epg.router)
 app.include_router(proxy.router)

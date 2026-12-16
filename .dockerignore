@@ -1,0 +1,28 @@
+# VCS / tooling
+.git
+.github
+.opencode
+**/.DS_Store
+**/__pycache__
+**/*.py[cod]
+
+# Entornos y dependencias locales
+**/.venv
+**/venv
+**/node_modules
+
+# Datos personales y artefactos generados (solo se copia sample.m3u)
+backend/data/*.m3u
+!backend/data/sample.m3u
+backend/data/*.xml
+backend/data/*.xmltv
+backend/data/*.gz
+backend/data/*.db
+backend/data/*.sqlite*
+backend/data/*.json
+
+# No hace falta en la imagen
+android-wrapper
+frontend/dist
+AGENTS.md
+README.md

@@ -24,11 +24,14 @@ async def _load():
         details = "; ".join(f"{source}: {error}" for source, error in failures)
         raise HTTPException(502, f"No se pudieron leer todas las listas M3U: {details}")
 
-    return [
-        channel
-        for data in results
-        for channel in parse_m3u(data.decode("utf-8", "ignore"))
-    ]
+    channels, seen_ids = [], set()
+    for data in results:
+        for channel in parse_m3u(data.decode("utf-8", "ignore")):
+            if channel["id"] in seen_ids:
+                continue
+            seen_ids.add(channel["id"])
+            channels.append(channel)
+    return channels
 
 channel_cache = TTLCache(_load)
 
@@ -40,8 +43,7 @@ async def list_channels():
 async def refresh():
     from .epg import epg_cache
     chans = await channel_cache.get(force=True)
-    if settings.EPG_SOURCE:
-        await epg_cache.get(force=True)
+    await epg_cache.get(force=True)
     return {"status": "ok", "channels": len(chans)}
 
 class FavIn(BaseModel):

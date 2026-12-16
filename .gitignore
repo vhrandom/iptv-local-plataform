@@ -30,4 +30,8 @@ backend/data/*.db
 backend/data/*.sqlite*
 backend/data/*.m3u
 backend/data/*.m3u8
+backend/data/*.xml
+backend/data/*.xmltv
+backend/data/*.xml.gz
+backend/data/*.xmltv.gz
 !backend/data/sample.m3u

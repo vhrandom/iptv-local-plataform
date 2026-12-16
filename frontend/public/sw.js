@@ -1,5 +1,5 @@
 // Service worker mínimo: cachea el "shell" de la app. Nunca cachea API ni streams.
-const CACHE = "iptv-shell-v1";
+const CACHE = "iptv-shell-v4";
 self.addEventListener("install", e => { self.skipWaiting(); });
 self.addEventListener("activate", e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
