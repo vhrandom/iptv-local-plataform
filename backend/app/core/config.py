@@ -1,7 +1,11 @@
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 ROOT = Path(__file__).resolve().parents[3]  # iptv-local-platform/
+# Carga .env de la raíz si existe; las variables reales del entorno tienen prioridad.
+load_dotenv(ROOT / ".env", override=False)
 DATA_DIR = ROOT / "backend" / "data"
 DEFAULT_M3U_FILES = [
     DATA_DIR / "canales_activos.m3u",

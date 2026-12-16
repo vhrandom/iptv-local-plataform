@@ -24,19 +24,26 @@ Los `tvg-id` de la M3U deben coincidir con los `channel id` del XMLTV.
 
 ### Fichas de películas con TMDB (opcional)
 Al pulsar una película de la pestaña **Películas** se abre una ficha con póster, sinopsis, géneros, duración, valoración y reparto antes de reproducir; la reproducción se inicia con **Ver ahora**.
-Para rellenar la ficha, configura la variable de entorno `TMDB_API_KEY` en el servidor con tu clave de API v3 (o tu Read Access Token v4) de [TMDB](https://www.themoviedb.org/settings/api):
+Para rellenar la ficha, copia `.env.example` a `.env` en la raíz del proyecto y pega tu clave de API v3 (o tu Read Access Token v4) de [TMDB](https://www.themoviedb.org/settings/api):
 
 ```bash
-TMDB_API_KEY="tu_clave" EPG_SOURCE="http://tu-servidor/guia.xml.gz" \
-  uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+cp .env.example .env
+# edita .env y rellena TMDB_API_KEY=tu_clave
+uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+```
+
+El backend carga `.env` automáticamente al arrancar (las variables reales del entorno tienen prioridad). También puedes pasarla directamente:
+
+```bash
+TMDB_API_KEY="tu_clave" uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 ```
 
 - Si no hay clave, no hay conexión o TMDB no encuentra la película, la app sigue funcionando y la ficha muestra un aviso; **Ver ahora** sigue disponible.
 - Solo se envía a TMDB el título limpio y el año extraídos del nombre de la película; nunca la URL del stream ni datos personales. La clave se queda en el backend y no se expone en el navegador.
 - Las fichas se guardan en caché en SQLite (`TMDB_CACHE_TTL`, por defecto 30 días) y se vacían al pulsar actualizar o `POST /api/v1/refresh`. `TMDB_LANG` (por defecto `es-ES`) elige el idioma de los textos.
-- No guardes la clave en Git: usa variables de entorno (o `--env-file .env` con `docker run`/uvicorn; los `.env` locales están ignorados).
+- No guardes la clave en Git: `.env` está ignorado y `.env.example` solo contiene valores vacíos.
 
-Docker: `docker build -f backend/Dockerfile -t iptv-local . && docker run -p 8000:8000 -e TMDB_API_KEY="tu_clave" iptv-local`
+Docker: `docker build -f backend/Dockerfile -t iptv-local . && docker run -p 8000:8000 --env-file .env iptv-local`
 
 ## APK Android TV
 ```bash
