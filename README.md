@@ -43,6 +43,17 @@ TMDB_API_KEY="tu_clave" uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 - Las fichas se guardan en caché en SQLite (`TMDB_CACHE_TTL`, por defecto 30 días) y se vacían al pulsar actualizar o `POST /api/v1/refresh`. `TMDB_LANG` (por defecto `es-ES`) elige el idioma de los textos.
 - No guardes la clave en Git: `.env` está ignorado y `.env.example` solo contiene valores vacíos.
 
+### Filtrar listas por idioma (español e inglés)
+El script `backend/data/filtrar_idiomas.py` conserva solo canales, películas y series en español o inglés. Usa el país de `tvg-id`, el idioma original de TMDB cuando existe `tvg-tmdb` y, como respaldo, heurísticas sobre el título, el grupo y la sinopsis:
+
+```bash
+python backend/data/filtrar_idiomas.py --dry-run          # simula y muestra el recuento
+python backend/data/filtrar_idiomas.py --apply            # escribe los cambios
+python backend/data/filtrar_idiomas.py --apply --no-tmdb  # sin consultar TMDB
+```
+
+Por defecto procesa todos los `.m3u` de `backend/data/` excepto `sample.m3u`. Antes de sobrescribir una lista crea una copia en `backend/data/backups/idiomas-AAAAMMDD-HHMMSS/` (ignorada por Git). Después de aplicarlo, reinicia el backend o pulsa actualizar para recargar las listas.
+
 Docker: `docker build -f backend/Dockerfile -t iptv-local . && docker run -p 8000:8000 --env-file .env iptv-local`
 
 ## APK Android TV

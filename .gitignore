@@ -34,4 +34,5 @@ backend/data/*.xml
 backend/data/*.xmltv
 backend/data/*.xml.gz
 backend/data/*.xmltv.gz
+backend/data/backups/
 !backend/data/sample.m3u
