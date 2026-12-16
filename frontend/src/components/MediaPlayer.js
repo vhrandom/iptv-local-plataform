@@ -1,5 +1,5 @@
 import { api } from "../services/api.js";
-import { esc } from "./ChannelGrid.js?v=4";
+import { esc } from "./ChannelGrid.js?v=6";
 
 const ICONS = {
   back: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
@@ -8,20 +8,28 @@ const ICONS = {
   volume: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
   muted: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4zM16 9l5 6m0-6-5 6"/></svg>',
   fullscreen: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/></svg>',
-  star: '<svg class="ui-icon favorite-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>',
+};
+
+const DIRS = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+  37: [-1, 0], 39: [1, 0], 38: [0, -1], 40: [0, 1],
 };
 
 export class MediaPlayer {
-  constructor(el, { onClose }) {
-    this.el = el; this.onClose = onClose; this.hls = null; this.hideTimer = null;
-    this.retryTimer = null; this.statusTimer = null; this.retries = 0; this.isLoading = false;
+  constructor(el, { onClose, onZap, onMenu } = {}) {
+    this.el = el; this.onClose = onClose; this.onZap = onZap; this.onMenu = onMenu;
+    this.hls = null; this.hideTimer = null; this.retryTimer = null; this.statusTimer = null;
+    this.retries = 0; this.isLoading = false; this.currentSrc = ""; this.currentOriginalUrl = "";
     // Se registra una sola vez: el elemento #player es persistente entre canales.
-    this.el.addEventListener("keydown", e => this.#navigateControls(e));
+    this.el.addEventListener("keydown", e => this.#handleKey(e));
   }
   get isOpen() { return !this.el.hidden; }
 
   open(channel, info) {
     this.channel = channel; this.retries = 0;
+    clearTimeout(this.hideTimer); clearTimeout(this.retryTimer); clearTimeout(this.statusTimer);
+    this.hideTimer = this.retryTimer = this.statusTimer = null;
+    this.isLoading = false;
     const title = channel.type === "series" && channel.series
       ? `${channel.series} · ${channel.name}`
       : channel.name;
@@ -33,6 +41,10 @@ export class MediaPlayer {
       && channel.episode != null
       ? `Temporada ${channel.season} · Capítulo ${channel.episode}`
       : channel.group;
+    const app = document.getElementById("app");
+    if (app) { app.inert = true; app.setAttribute("aria-hidden", "true"); }
+    document.body.classList.add("player-open");
+    this.el.classList.remove("has-error", "is-loading");
     this.el.hidden = false;
     this.el.innerHTML = `<video autoplay playsinline preload="metadata"></video>
       <div class="player-ui">
@@ -41,7 +53,7 @@ export class MediaPlayer {
             <button type="button" class="control-btn home-btn" data-action="home" data-focus aria-label="Volver a la página principal">${ICONS.back}<span>Inicio</span></button>
             <div class="player-heading">
               <div class="player-title-line"><h3>${esc(title)}</h3><span class="live-badge">${badge}</span></div>
-              <p>${esc(info?.now?.title || episodeInfo)}</p>
+              <p>${esc(info?.now?.title || episodeInfo || "")}</p>
             </div>
           </header>
           <div class="transport-controls">
@@ -82,25 +94,80 @@ export class MediaPlayer {
     this.el.onclick = () => this.#flashHud();
     this.el.onpointermove = () => this.#flashHud();
     this.el.onpointerdown = () => this.#flashHud();
-    this.el.onkeydown = () => this.#flashHud();
     this.#bindControls();
     this.#setLoading("Cargando canal…");
+    this.el.querySelector('[data-action="play"]')?.focus();
     this.#load(api.streamUrl(channel.url), channel.url);
     this.#flashHud();
-    this.el.querySelector('[data-action="play"]').focus();
+  }
+
+  #handleKey(e) {
+    if (!this.isOpen) return;
+    const ui = this.el.querySelector(".player-ui");
+    const hidden = !!ui?.classList.contains("hide");
+    const zapDir = {
+      ChannelUp: -1, ChannelDown: 1, PageUp: -1, PageDown: 1,
+      33: -1, 34: 1, 166: -1, 167: 1,
+    }[e.key] ?? { 33: -1, 34: 1, 166: -1, 167: 1 }[e.keyCode];
+    if (zapDir) {
+      e.preventDefault();
+      this.#flashHud();
+      this.onZap?.(zapDir);
+      return;
+    }
+    if (hidden && (e.key === "ArrowUp" || e.key === "ArrowDown" || e.keyCode === 38 || e.keyCode === 40)) {
+      e.preventDefault();
+      this.#flashHud();
+      this.onZap?.(e.key === "ArrowUp" || e.keyCode === 38 ? -1 : 1);
+      return;
+    }
+    if (e.key === "ContextMenu" || e.key === "Apps" || e.key === "f" || e.key === "F" || e.keyCode === 82) {
+      e.preventDefault();
+      this.onMenu?.();
+      return;
+    }
+    this.#flashHud();
+    this.#navigateControls(e);
   }
 
   #navigateControls(e) {
-    if (!e.target.matches?.(".player-controls button")) return;
-    const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-    if (!direction) return;
-    const current = e.target.getBoundingClientRect();
+    const target = e.target;
+    if (!(target instanceof Element) || !target.matches?.("[data-focus]")) return;
+    const dir = DIRS[e.key] || DIRS[e.keyCode];
+    if (!dir) return;
+
+    if (target.matches('input[type="range"]')) {
+      if (dir[0]) {
+        e.preventDefault();
+        const min = Number(target.min || 0), max = Number(target.max || 0), step = Number(target.step || 1);
+        const value = Math.min(max, Math.max(min, Number(target.value) + dir[0] * step));
+        if (value !== Number(target.value)) {
+          target.value = String(value);
+          target.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        return;
+      }
+    } else if (target.matches("select")) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); return; }
+      if (dir[1]) {
+        e.preventDefault();
+        const index = target.selectedIndex + (dir[1] < 0 ? -1 : 1);
+        const next = Math.max(0, Math.min(target.options.length - 1, index));
+        if (next !== target.selectedIndex) {
+          target.selectedIndex = next;
+          target.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        return;
+      }
+    }
+
+    const current = target.getBoundingClientRect();
     const center = [current.left + current.width / 2, current.top + current.height / 2];
-    const next = [...this.el.querySelectorAll(".player-controls [data-focus]:not(:disabled)")]
-      .filter(el => el !== e.target && el.getClientRects().length)
+    const next = [...this.el.querySelectorAll("[data-focus]:not(:disabled)")]
+      .filter(el => el !== target && el.getClientRects().length)
       .map(el => {
         const rect = el.getBoundingClientRect(), dx = rect.left + rect.width / 2 - center[0], dy = rect.top + rect.height / 2 - center[1];
-        return { el, along: direction[0] ? dx * direction[0] : dy * direction[1], across: direction[0] ? Math.abs(dy) : Math.abs(dx) };
+        return { el, along: dir[0] ? dx * dir[0] : dy * dir[1], across: dir[0] ? Math.abs(dy) : Math.abs(dx) };
       })
       .filter(item => item.along > 4)
       .sort((a, b) => a.along + a.across * 2.5 - (b.along + b.across * 2.5))[0];
@@ -111,6 +178,7 @@ export class MediaPlayer {
     const v = this.video;
     this.el.querySelector('[data-action="home"]').onclick = () => this.close();
     this.el.querySelector('[data-action="play"]').onclick = () => {
+      if (this.isLoading) return;
       if (v.paused) {
         this.#clearStatus();
         this.#requestPlay();
@@ -118,7 +186,12 @@ export class MediaPlayer {
     };
     this.el.querySelector('[data-action="back"]').onclick = () => this.#seekBy(-10);
     this.el.querySelector('[data-action="forward"]').onclick = () => this.#seekBy(10);
-    this.el.querySelector('[data-action="volume"]').onclick = () => { v.muted = !v.muted; };
+    this.el.querySelector('[data-action="volume"]').onclick = () => {
+      if (v.muted || v.volume === 0) {
+        v.muted = false;
+        if (v.volume === 0) v.volume = 1;
+      } else v.muted = true;
+    };
     this.el.querySelector('[data-action="fullscreen"]').onclick = () => {
       if (document.fullscreenElement) document.exitFullscreen();
       else this.el.requestFullscreen?.();
@@ -127,7 +200,11 @@ export class MediaPlayer {
       if (Number.isFinite(v.duration)) v.currentTime = Number(e.target.value);
       else if (v.seekable.length) v.currentTime = v.seekable.start(0) + Number(e.target.value);
     };
-    this.el.querySelector(".volume").oninput = e => { v.volume = Number(e.target.value); };
+    this.el.querySelector(".volume").oninput = e => {
+      const value = Number(e.target.value);
+      if (value > 0) v.muted = false;
+      v.volume = value;
+    };
     this.el.querySelector(".subtitles").onchange = e => this.#selectSubtitle(e.target.value);
     this.el.querySelector(".quality").onchange = e => { if (this.hls) this.hls.currentLevel = Number(e.target.value); };
     for (const event of ["play", "pause", "timeupdate", "durationchange", "progress", "volumechange", "loadedmetadata"]) {
@@ -141,8 +218,8 @@ export class MediaPlayer {
       const errors = {
         1: "La carga del video fue interrumpida.",
         2: "Falló la conexión durante la carga del video.",
-        3: "Firefox no pudo decodificar el video o el audio.",
-        4: "Firefox no reconoce el formato o códec del archivo.",
+        3: "El navegador no pudo decodificar el video o el audio.",
+        4: "El navegador no reconoce el formato o códec del archivo.",
       };
       console.error("MediaPlayer error", mediaError, v.currentSrc);
       this.#showError(errors[mediaError?.code] || "No se pudo reproducir este video.");
@@ -154,8 +231,11 @@ export class MediaPlayer {
   #load(src, originalUrl = "") {
     clearTimeout(this.retryTimer);
     this.retryTimer = null;
+    this.currentSrc = src;
+    this.currentOriginalUrl = originalUrl;
     this.#destroyHls();
     const v = this.video;
+    if (!v) return;
     const hlsUrl = /\.(?:m3u8?|m3u)(?:$|[?#])/i.test(originalUrl);
     if (hlsUrl && window.Hls?.isSupported()) {
       this.hls = new Hls({ lowLatencyMode: true, maxBufferLength: 20 });
@@ -172,14 +252,16 @@ export class MediaPlayer {
         } else if (d.type === Hls.ErrorTypes.MEDIA_ERROR && this.retries++ < 3) {
           this.#setLoading(`Recuperando reproducción… (${this.retries}/3)`);
           this.hls.recoverMediaError();
-        } else this.#showError("No se pudo reproducir este canal. Usa Inicio o Atrás para volver.");
+        } else this.#showError("No se pudo reproducir este canal. Pulsa Reintentar o usa Inicio para volver.");
       });
       this.hls.on(Hls.Events.FRAG_LOADED, () => { this.retries = 0; });
       this.hls.loadSource(src); this.hls.attachMedia(v);
     } else if (hlsUrl && v.canPlayType("application/vnd.apple.mpegurl")) {
       v.src = src;
-    } else if (hlsUrl) this.#showError("Este navegador no soporta HLS. Usa Inicio o Atrás para volver.");
-    else v.src = src;
+    } else if (hlsUrl) {
+      this.#showError("Este navegador no soporta HLS. Pulsa Reintentar o usa Inicio para volver.");
+      return;
+    } else { v.src = src; v.load?.(); }
     this.#requestPlay();
   }
 
@@ -188,10 +270,10 @@ export class MediaPlayer {
     const play = video?.play();
     if (!play?.catch) return;
     play.catch(error => {
-      if (!this.isOpen || this.video !== video) return;
+      if (!this.isOpen || this.video !== video || this.el.classList.contains("has-error")) return;
       console.warn("MediaPlayer play() rejected", error);
       if (error.name === "NotAllowedError") {
-        this.#showPlaybackNotice("Firefox bloqueó el inicio automático. Pulsa Reproducir para iniciar el video.");
+        this.#showPlaybackNotice("El navegador bloqueó el inicio automático. Pulsa Reproducir para iniciar el video.");
       } else if (error.name === "AbortError" && video.paused) {
         this.#showPlaybackNotice("La reproducción se interrumpió antes de iniciar. Pulsa Reproducir para intentarlo de nuevo.");
       } else if (error.name !== "AbortError") {
@@ -204,7 +286,7 @@ export class MediaPlayer {
     this.isLoading = false;
     clearTimeout(this.statusTimer);
     this.statusTimer = null;
-    this.el.classList.remove("is-loading");
+    this.el.classList.remove("is-loading", "has-error");
     const status = this.el.querySelector(".player-status");
     const message = this.el.querySelector(".msg");
     if (status) status.hidden = true;
@@ -220,16 +302,22 @@ export class MediaPlayer {
     this.isLoading = true;
     const status = this.el.querySelector(".player-status");
     const message = this.el.querySelector(".msg");
+    const hadFocus = !!message?.contains(document.activeElement);
+    this.el.classList.remove("has-error");
     this.el.classList.add("is-loading");
     if (status) {
       status.hidden = false;
       status.querySelector(".status-text").textContent = text;
     }
-    if (message) message.hidden = true;
+    if (message) {
+      message.hidden = true;
+      message.replaceChildren();
+    }
+    if (hadFocus) this.el.querySelector('[data-action="play"]')?.focus({ preventScroll: true });
     if (!wasLoading) {
       clearTimeout(this.statusTimer);
       this.statusTimer = setTimeout(() => {
-        this.#showError("El video no comenzó a reproducirse. Comprueba la conexión o el formato y pulsa Reproducir para intentarlo de nuevo.");
+        this.#showError("El video no comenzó a reproducirse. Comprueba la conexión o el formato y pulsa Reintentar.");
       }, 30000);
     }
     this.#flashHud();
@@ -245,10 +333,26 @@ export class MediaPlayer {
     const status = this.el.querySelector(".player-status");
     const message = this.el.querySelector(".msg");
     this.el.classList.remove("is-loading");
+    this.el.classList.add("has-error");
     if (status) status.hidden = true;
     if (message) {
       message.hidden = false;
-      message.textContent = text;
+      const textEl = document.createElement("span");
+      textEl.textContent = text;
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "btn primary retry-btn";
+      retry.dataset.focus = "";
+      retry.dataset.action = "retry";
+      retry.textContent = "Reintentar";
+      retry.addEventListener("click", () => {
+        this.retries = 0;
+        this.#setLoading("Reintentando…");
+        this.el.querySelector('[data-action="play"]')?.focus({ preventScroll: true });
+        this.#load(this.currentSrc, this.currentOriginalUrl);
+      });
+      message.replaceChildren(textEl, retry);
+      retry.focus({ preventScroll: true });
     }
     this.#flashHud();
   }
@@ -259,9 +363,14 @@ export class MediaPlayer {
     this.statusTimer = null;
     const status = this.el.querySelector(".player-status");
     const message = this.el.querySelector(".msg");
-    this.el.classList.remove("is-loading");
+    const hadFocus = !!message?.contains(document.activeElement);
+    this.el.classList.remove("is-loading", "has-error");
     if (status) status.hidden = true;
-    if (message) message.hidden = true;
+    if (message) {
+      message.hidden = true;
+      message.replaceChildren();
+    }
+    if (hadFocus) this.el.querySelector('[data-action="play"]')?.focus({ preventScroll: true });
     this.#flashHud();
   }
 
@@ -276,7 +385,7 @@ export class MediaPlayer {
   }
 
   #updateControls() {
-    if (!this.video) return;
+    if (!this.video || !this.el.querySelector(".seek")) return;
     const v = this.video, seek = this.el.querySelector(".seek");
     const finite = Number.isFinite(v.duration) && v.duration > 0;
     const seekable = finite || v.seekable.length > 0;
@@ -311,10 +420,12 @@ export class MediaPlayer {
     if (!select) return;
     const selected = select.value;
     const tracks = this.hls?.subtitleTracks || [];
-    const nativeTracks = [...(this.video.textTracks || [])];
+    const nativeTracks = [...(this.video.textTracks || [])]
+      .map((track, index) => ({ track, index }))
+      .filter(({ track }) => !track.kind || track.kind === "subtitles" || track.kind === "captions");
     select.replaceChildren(new Option("Desactivados", "off"));
     tracks.forEach((track, i) => select.add(new Option(track.name || track.lang || `Subtítulo ${i + 1}`, `hls:${i}`)));
-    nativeTracks.forEach((track, i) => select.add(new Option(track.label || track.language || `Subtítulo ${i + 1}`, `native:${i}`)));
+    nativeTracks.forEach(({ track, index }, i) => select.add(new Option(track.label || track.language || `Subtítulo ${i + 1}`, `native:${index}`)));
     if ([...select.options].some(option => option.value === selected)) select.value = selected;
     else select.value = "off";
   }
@@ -347,8 +458,9 @@ export class MediaPlayer {
     const ui = this.el.querySelector(".player-ui"); if (!ui) return;
     ui.classList.remove("hide"); clearTimeout(this.hideTimer);
     this.hideTimer = setTimeout(() => {
-      if (!this.isLoading && !this.el.querySelector(".msg:not([hidden])") &&
-          !this.el.querySelector(".player-controls :focus")) ui.classList.add("hide");
+      if (!this.isOpen || this.isLoading) return;
+      if (this.el.querySelector(".msg:not([hidden])")) return;
+      ui.classList.add("hide");
     }, 4000);
   }
 
@@ -357,13 +469,18 @@ export class MediaPlayer {
 
   close() {
     clearTimeout(this.hideTimer); clearTimeout(this.retryTimer); clearTimeout(this.statusTimer);
-    this.retryTimer = this.statusTimer = null; this.isLoading = false;
-    this.el.classList.remove("is-loading");
+    this.hideTimer = this.retryTimer = this.statusTimer = null; this.isLoading = false;
+    this.el.classList.remove("is-loading", "has-error");
     this.#destroyHls();
     this.el.onclick = this.el.onpointermove = this.el.onpointerdown = this.el.onkeydown = null;
     if (document.fullscreenElement === this.el) document.exitFullscreen();
     this.video?.removeAttribute("src"); this.video?.load?.();
-    this.el.hidden = true; this.el.innerHTML = ""; this.onClose?.();
+    this.el.hidden = true; this.el.innerHTML = "";
+    this.currentSrc = this.currentOriginalUrl = "";
+    const app = document.getElementById("app");
+    if (app) { app.inert = false; app.removeAttribute("aria-hidden"); }
+    document.body.classList.remove("player-open");
+    this.onClose?.();
   }
 
   #destroyHls() { this.hls?.destroy(); this.hls = null; }

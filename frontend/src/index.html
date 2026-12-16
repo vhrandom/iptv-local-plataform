@@ -3,23 +3,40 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101418">
   <title>IPTV Local</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon.svg">
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=6">
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
 </head>
 <body>
   <div id="app"></div>
-  <div id="player" class="player" hidden></div>
-  <dialog id="setup">
+  <div id="player" class="player" role="dialog" aria-modal="true" aria-label="Reproductor" hidden></div>
+  <dialog id="setup" aria-labelledby="setupTitle">
     <form method="dialog" id="setupForm">
-      <h2>Conectar al servidor</h2>
+      <h2 id="setupTitle">Conectar al servidor</h2>
       <p>Escribe la dirección del servidor en tu red, por ejemplo http://192.168.1.50:8000</p>
-      <input id="serverInput" data-focus type="url" placeholder="http://192.168.1.50:8000" required>
-      <button data-focus class="btn primary">Conectar</button>
+      <input id="serverInput" data-focus type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="http://192.168.1.50:8000" required>
+      <div class="dialog-actions">
+        <button type="button" id="setupCancel" class="btn" data-focus data-dialog-close>Cancelar</button>
+        <button type="submit" data-focus class="btn primary">Conectar</button>
+      </div>
     </form>
   </dialog>
-  <script type="module" src="app.js?v=5"></script>
+  <dialog id="help" aria-labelledby="helpTitle">
+    <h2 id="helpTitle">Controles</h2>
+    <ul class="help-list">
+      <li><b>Flechas</b>: mover el foco</li>
+      <li><b>Enter</b>: abrir o seleccionar</li>
+      <li><b>↑ / ↓</b> con los controles ocultos, o <b>Canal + / −</b>: cambiar de canal</li>
+      <li><b>Esc / Atrás</b>: salir del reproductor o volver</li>
+      <li><b>F / Menú</b>: añadir o quitar favorito</li>
+    </ul>
+    <div class="dialog-actions">
+      <button type="button" class="btn primary" data-focus data-dialog-close>Cerrar</button>
+    </div>
+  </dialog>
+  <script type="module" src="app.js?v=6"></script>
 </body>
 </html>

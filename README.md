@@ -43,8 +43,8 @@ En `AndroidManifest.xml` añade a `<activity>`/`<application>`:
 Al abrir la app por primera vez pide la dirección del servidor (ej. `http://192.168.1.50:8000`).
 
 ## Controles
-Flechas: mover foco · Enter: abrir/seleccionar · ↑/↓ en reproducción: cambiar canal ·
-Esc/Atrás: salir del reproductor · F o tecla Menú: favorito.
+Flechas: mover foco · Enter: abrir/seleccionar · ↑/↓ con los controles ocultos o Canal +/−: cambiar canal ·
+Esc/Atrás: salir del reproductor o volver · F o tecla Menú: favorito.
 
 ## Notas
 - El proxy `/stream/proxy` reescribe listas .m3u8 para que segmentos y claves pasen también por el servidor. No lo expongas a Internet (cualquiera podría usarlo como relay).

@@ -1,8 +1,11 @@
 // Navegación espacial para control remoto (D-Pad), teclado y mando.
 // Mueve el foco entre elementos [data-focus] según la dirección pulsada
 // y mantiene la clase .focused en el elemento activo.
-const DIRS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
-               37: [-1, 0], 39: [1, 0], 38: [0, -1], 40: [0, 1] };
+const DIRS = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+  37: [-1, 0], 39: [1, 0], 38: [0, -1], 40: [0, 1],
+};
+const BACK_KEYS = new Set(["Escape", "GoBack", "BrowserBack", "Back"]);
 
 export class RemoteFocus {
   constructor({ onBack, onMenu } = {}) {
@@ -13,27 +16,51 @@ export class RemoteFocus {
     document.addEventListener("focusout", e => e.target.classList?.remove("focused"));
   }
 
-  focusFirst(root = document) { root.querySelector("[data-focus]")?.focus(); }
+  focusFirst(root = document) {
+    root.querySelector("[data-focus]:not(:disabled)")?.focus();
+  }
 
   #key(e) {
-    if (!this.enabled || document.querySelector("dialog[open]")) return;
-    const typing = e.target.tagName === "INPUT";
+    if (!this.enabled) return;
+    const dialog = document.querySelector("dialog[open]");
+    const root = dialog || document;
+    const typing = e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA";
     const dir = DIRS[e.key] || DIRS[e.keyCode];
     if (dir) {
       if (typing && dir[1] === 0) return; // izquierda/derecha editan el texto
-      e.preventDefault(); this.#move(dir);
-    } else if (e.key === "Escape" || e.key === "Backspace" || e.key === "GoBack") {
-      if (typing && e.key === "Backspace") return;
+      e.preventDefault();
+      this.#move(dir, root);
+      return;
+    }
+    if (BACK_KEYS.has(e.key) || (e.keyCode === 4 && !typing)) {
+      if (dialog) {
+        const cancel = dialog.querySelector("[data-dialog-close]");
+        if (cancel && !cancel.hidden) { e.preventDefault(); dialog.close(); }
+        return;
+      }
       this.onBack?.(e);
-    } else if (e.key === "ContextMenu" || e.key === "f" || e.key === "F") {
-      if (!typing) this.onMenu?.(e);
+      return;
+    }
+    if (e.key === "Backspace") {
+      if (typing) return;
+      if (dialog) {
+        const cancel = dialog.querySelector("[data-dialog-close]");
+        if (cancel && !cancel.hidden) { e.preventDefault(); dialog.close(); }
+        return;
+      }
+      this.onBack?.(e);
+      return;
+    }
+    if (e.key === "ContextMenu" || e.key === "Apps" || e.key === "f" || e.key === "F" || e.keyCode === 82) {
+      if (!typing && !dialog) { e.preventDefault(); this.onMenu?.(e); }
     }
   }
 
-  #move([dx, dy]) {
-    const items = [...document.querySelectorAll("[data-focus]")].filter(el => el.offsetParent !== null);
+  #move([dx, dy], root = document) {
+    const items = [...root.querySelectorAll("[data-focus]:not(:disabled)")]
+      .filter(el => el.getClientRects().length > 0);
     const cur = items.includes(document.activeElement) ? document.activeElement : null;
-    if (!cur) return items[0]?.focus();
+    if (!cur) { items[0]?.focus(); return; }
     const a = cur.getBoundingClientRect(), ac = [a.left + a.width / 2, a.top + a.height / 2];
     let best = null, bestScore = Infinity;
     for (const el of items) {
