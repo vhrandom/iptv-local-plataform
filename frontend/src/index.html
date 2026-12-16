@@ -7,12 +7,13 @@
   <title>IPTV Local</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon.svg">
-  <link rel="stylesheet" href="styles.css?v=6">
+  <link rel="stylesheet" href="styles.css?v=7">
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
 </head>
 <body>
   <div id="app"></div>
   <div id="player" class="player" role="dialog" aria-modal="true" aria-label="Reproductor" hidden></div>
+  <dialog id="infoDialog" class="info-dialog" aria-labelledby="infoTitle"></dialog>
   <dialog id="setup" aria-labelledby="setupTitle">
     <form method="dialog" id="setupForm">
       <h2 id="setupTitle">Conectar al servidor</h2>
@@ -32,11 +33,12 @@
       <li><b>↑ / ↓</b> con los controles ocultos, o <b>Canal + / −</b>: cambiar de canal</li>
       <li><b>Esc / Atrás</b>: salir del reproductor o volver</li>
       <li><b>F / Menú</b>: añadir o quitar favorito</li>
+      <li><b>Películas</b>: Enter abre la ficha; elige «Ver ahora» para reproducir</li>
     </ul>
     <div class="dialog-actions">
       <button type="button" class="btn primary" data-focus data-dialog-close>Cerrar</button>
     </div>
   </dialog>
-  <script type="module" src="app.js?v=6"></script>
+  <script type="module" src="app.js?v=7"></script>
 </body>
 </html>

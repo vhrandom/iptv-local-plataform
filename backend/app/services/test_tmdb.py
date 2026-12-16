@@ -1,0 +1,229 @@
+import asyncio
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import httpx
+
+from backend.app.core.config import settings
+from backend.app.core.db import init_db
+from backend.app.services import tmdb
+
+
+class TitleYearTests(unittest.TestCase):
+    def test_extracts_trailing_year(self):
+        self.assertEqual(tmdb.extract_title_year("Interstellar 2014"), ("Interstellar", "2014"))
+
+    def test_extracts_bracketed_year(self):
+        self.assertEqual(tmdb.extract_title_year("Dune (2021)"), ("Dune", "2021"))
+
+    def test_keeps_numeric_title_without_year(self):
+        self.assertEqual(tmdb.extract_title_year("1917"), ("1917", None))
+        self.assertEqual(tmdb.extract_title_year("Blade Runner 2049"), ("Blade Runner 2049", None))
+
+
+class ScoreTests(unittest.TestCase):
+    def test_prefers_exact_title_and_year(self):
+        results = [
+            {"id": 1, "title": "Dune", "release_date": "1984-12-14", "popularity": 40},
+            {"id": 2, "title": "Dune", "release_date": "2021-10-22", "popularity": 90},
+            {"id": 3, "title": "Dune Drifter", "release_date": "2021-01-01", "popularity": 5},
+        ]
+        best = max(results, key=lambda item: tmdb.score_result(item, "Dune", "2021"))
+        self.assertEqual(best["id"], 2)
+
+    def test_normalizes_movie_details(self):
+        details = {
+            "id": 603,
+            "title": "Matrix",
+            "original_title": "The Matrix",
+            "release_date": "1999-03-31",
+            "overview": "Un hacker descubre la verdad.",
+            "tagline": "Bienvenido al mundo real.",
+            "runtime": 136,
+            "vote_average": 8.234,
+            "vote_count": 25000,
+            "genres": [{"name": "Acción"}, {"name": "Ciencia ficción"}],
+            "poster_path": "/poster.jpg",
+            "backdrop_path": "/backdrop.jpg",
+            "external_ids": {"imdb_id": "tt0133093"},
+            "credits": {
+                "cast": [
+                    {"id": 1, "name": "Keanu Reeves", "character": "Neo", "profile_path": "/keanu.jpg"},
+                    {"id": 2, "name": "Carrie-Anne Moss", "character": "Trinity", "profile_path": None},
+                ],
+                "crew": [
+                    {"name": "Lana Wachowski", "job": "Director"},
+                    {"name": "Lilly Wachowski", "job": "Director"},
+                    {"name": "Otra Persona", "job": "Producer"},
+                ],
+            },
+        }
+
+        movie = tmdb.normalize_movie(details, "Matrix", "1999")
+
+        self.assertTrue(movie["available"])
+        self.assertEqual(movie["title"], "Matrix")
+        self.assertEqual(movie["year"], "1999")
+        self.assertEqual(movie["rating"], 8.2)
+        self.assertEqual(movie["runtime"], 136)
+        self.assertEqual(movie["genres"], ["Acción", "Ciencia ficción"])
+        self.assertEqual(movie["poster_url"], "https://image.tmdb.org/t/p/w500/poster.jpg")
+        self.assertEqual(movie["backdrop_url"], "https://image.tmdb.org/t/p/w1280/backdrop.jpg")
+        self.assertEqual(movie["cast"][0]["profile_url"], "https://image.tmdb.org/t/p/w185/keanu.jpg")
+        self.assertEqual(movie["cast"][1]["profile_url"], "")
+        self.assertEqual(movie["directors"], ["Lana Wachowski", "Lilly Wachowski"])
+
+
+class FakeResponse:
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self._payload = payload
+        self.request = httpx.Request("GET", "https://api.themoviedb.org/3/test")
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise httpx.HTTPStatusError("error", request=self.request, response=self)
+
+    def json(self):
+        return self._payload
+
+
+class FakeClient:
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    async def get(self, url, params=None):
+        self.calls.append((url, params))
+        for suffix, response in self.responses.items():
+            if url.endswith(suffix):
+                return response
+        return FakeResponse(404, {})
+
+
+class FetchMovieTests(unittest.TestCase):
+    def test_missing_api_key_is_controlled_error(self):
+        with mock.patch.object(settings, "TMDB_API_KEY", ""):
+            with self.assertRaises(tmdb.TMDBError) as ctx:
+                asyncio.run(tmdb.fetch_movie("Matrix", "1999"))
+        self.assertIn("TMDB_API_KEY", str(ctx.exception))
+
+    def test_fetches_search_and_details(self):
+        responses = {
+            "/search/movie": FakeResponse(200, {
+                "results": [{
+                    "id": 603,
+                    "title": "Matrix",
+                    "release_date": "1999-03-31",
+                    "popularity": 80,
+                }],
+            }),
+            "/movie/603": FakeResponse(200, {
+                "id": 603,
+                "title": "Matrix",
+                "release_date": "1999-03-31",
+                "overview": "Sinopsis",
+                "credits": {"cast": [], "crew": []},
+            }),
+        }
+        client = FakeClient(responses)
+        with mock.patch.object(settings, "TMDB_API_KEY", "clave-secreta"), \
+                mock.patch.object(tmdb.httpx, "AsyncClient", return_value=client):
+            movie = asyncio.run(tmdb.fetch_movie("Matrix", "1999"))
+
+        self.assertTrue(movie["available"])
+        self.assertEqual(movie["overview"], "Sinopsis")
+        self.assertEqual(len(client.calls), 2)
+        search_url, search_params = client.calls[0]
+        self.assertTrue(search_url.endswith("/search/movie"))
+        self.assertEqual(search_params["query"], "Matrix")
+        self.assertEqual(search_params["year"], "1999")
+        self.assertEqual(search_params["api_key"], "clave-secreta")
+        details_params = client.calls[1][1]
+        self.assertIn("credits", details_params["append_to_response"])
+
+    def test_accepts_v4_bearer_token_without_query_param(self):
+        responses = {
+            "/search/movie": FakeResponse(200, {"results": []}),
+        }
+        client = FakeClient(responses)
+        token = "eyJhbGciOiJIUzI1NiJ9.payload.signature"
+        with mock.patch.object(settings, "TMDB_API_KEY", token), \
+                mock.patch.object(tmdb.httpx, "AsyncClient", return_value=client) as client_cls:
+            asyncio.run(tmdb.fetch_movie("Matrix", "1999"))
+        self.assertNotIn("api_key", client.calls[0][1])
+        headers = client_cls.call_args.kwargs["headers"]
+        self.assertEqual(headers["Authorization"], f"Bearer {token}")
+
+    def test_not_found_returns_unavailable(self):
+        client = FakeClient({"/search/movie": FakeResponse(200, {"results": []})})
+        with mock.patch.object(settings, "TMDB_API_KEY", "clave"), \
+                mock.patch.object(tmdb.httpx, "AsyncClient", return_value=client):
+            movie = asyncio.run(tmdb.fetch_movie("Inexistente", "2020"))
+        self.assertFalse(movie["available"])
+        self.assertEqual(movie["reason"], "not_found")
+        # Reintenta sin año cuando la búsqueda filtrada no devuelve resultados.
+        self.assertEqual(len(client.calls), 2)
+        self.assertNotIn("year", client.calls[1][1])
+
+    def test_auth_error_does_not_leak_api_key(self):
+        client = FakeClient({"/search/movie": FakeResponse(401, {"status_message": "bad key"})})
+        with mock.patch.object(settings, "TMDB_API_KEY", "clave-secreta"), \
+                mock.patch.object(tmdb.httpx, "AsyncClient", return_value=client):
+            with self.assertRaises(tmdb.TMDBError) as ctx:
+                asyncio.run(tmdb.fetch_movie("Matrix", "1999"))
+        self.assertIn("TMDB rechazó la clave API", str(ctx.exception))
+        self.assertNotIn("clave-secreta", str(ctx.exception))
+
+
+class CacheTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_db = settings.DB_PATH
+        settings.DB_PATH = str(Path(self.tmp.name) / "test.db")
+        init_db()
+
+    def tearDown(self):
+        settings.DB_PATH = self.old_db
+        self.tmp.cleanup()
+
+    def test_cache_roundtrip_and_expiry(self):
+        payload = {"available": True, "title": "Matrix", "overview": "Sinopsis"}
+        tmdb.write_cache("movie-1", payload)
+
+        cached = tmdb.read_cache("movie-1")
+        self.assertEqual(cached["title"], "Matrix")
+        self.assertTrue(cached["cached"])
+
+        with tmdb.conn() as connection:
+            connection.execute(
+                "UPDATE metadata_cache SET updated_at=? WHERE channel_id=?",
+                (time.time() - settings.TMDB_CACHE_TTL - 5, "movie-1"),
+            )
+        self.assertIsNone(tmdb.read_cache("movie-1"))
+
+        tmdb.write_cache("movie-1", payload)
+        tmdb.clear_cache()
+        self.assertIsNone(tmdb.read_cache("movie-1"))
+
+    def test_not_found_cache_expires_sooner(self):
+        tmdb.write_cache("movie-2", {"available": False, "reason": "not_found"})
+        with tmdb.conn() as connection:
+            connection.execute(
+                "UPDATE metadata_cache SET updated_at=? WHERE channel_id=?",
+                (time.time() - tmdb.NOT_FOUND_TTL - 1, "movie-2"),
+            )
+        self.assertIsNone(tmdb.read_cache("movie-2"))
+
+
+if __name__ == "__main__":
+    unittest.main()

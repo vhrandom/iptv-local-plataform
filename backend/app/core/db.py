@@ -14,3 +14,10 @@ def conn():
 def init_db():
     with conn() as c:
         c.execute("CREATE TABLE IF NOT EXISTS favorites (channel_id TEXT PRIMARY KEY)")
+        c.execute(
+            """CREATE TABLE IF NOT EXISTS metadata_cache (
+                channel_id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            )"""
+        )

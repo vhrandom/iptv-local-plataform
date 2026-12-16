@@ -42,8 +42,10 @@ async def list_channels():
 @router.post("/refresh")
 async def refresh():
     from .epg import epg_cache
+    from ..services.tmdb import clear_cache as clear_metadata_cache
     chans = await channel_cache.get(force=True)
     await epg_cache.get(force=True)
+    clear_metadata_cache()
     return {"status": "ok", "channels": len(chans)}
 
 class FavIn(BaseModel):

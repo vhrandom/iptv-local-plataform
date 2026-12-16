@@ -22,7 +22,21 @@ La guía requiere una fuente XMLTV: configura `EPG_SOURCE` con la URL o ruta del
 Si no se configura, el servidor intenta cargar archivos `.xml`, `.xmltv`, `.xml.gz` o `.xmltv.gz` desde `backend/data/`.
 Los `tvg-id` de la M3U deben coincidir con los `channel id` del XMLTV.
 
-Docker: `docker build -f backend/Dockerfile -t iptv-local . && docker run -p 8000:8000 iptv-local`
+### Fichas de películas con TMDB (opcional)
+Al pulsar una película de la pestaña **Películas** se abre una ficha con póster, sinopsis, géneros, duración, valoración y reparto antes de reproducir; la reproducción se inicia con **Ver ahora**.
+Para rellenar la ficha, configura la variable de entorno `TMDB_API_KEY` en el servidor con tu clave de API v3 (o tu Read Access Token v4) de [TMDB](https://www.themoviedb.org/settings/api):
+
+```bash
+TMDB_API_KEY="tu_clave" EPG_SOURCE="http://tu-servidor/guia.xml.gz" \
+  uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+```
+
+- Si no hay clave, no hay conexión o TMDB no encuentra la película, la app sigue funcionando y la ficha muestra un aviso; **Ver ahora** sigue disponible.
+- Solo se envía a TMDB el título limpio y el año extraídos del nombre de la película; nunca la URL del stream ni datos personales. La clave se queda en el backend y no se expone en el navegador.
+- Las fichas se guardan en caché en SQLite (`TMDB_CACHE_TTL`, por defecto 30 días) y se vacían al pulsar actualizar o `POST /api/v1/refresh`. `TMDB_LANG` (por defecto `es-ES`) elige el idioma de los textos.
+- No guardes la clave en Git: usa variables de entorno (o `--env-file .env` con `docker run`/uvicorn; los `.env` locales están ignorados).
+
+Docker: `docker build -f backend/Dockerfile -t iptv-local . && docker run -p 8000:8000 -e TMDB_API_KEY="tu_clave" iptv-local`
 
 ## APK Android TV
 ```bash
@@ -44,9 +58,11 @@ Al abrir la app por primera vez pide la dirección del servidor (ej. `http://192
 
 ## Controles
 Flechas: mover foco · Enter: abrir/seleccionar · ↑/↓ con los controles ocultos o Canal +/−: cambiar canal ·
-Esc/Atrás: salir del reproductor o volver · F o tecla Menú: favorito.
+Esc/Atrás: salir del reproductor, cerrar la ficha o volver · F o tecla Menú: favorito.
+En **Películas**, Enter abre la ficha de TMDB (si está configurada) y **Ver ahora** inicia la reproducción.
 
 ## Notas
 - El proxy `/stream/proxy` reescribe listas .m3u8 para que segmentos y claves pasen también por el servidor. No lo expongas a Internet (cualquiera podría usarlo como relay).
 - HLS.js se carga desde CDN en `index.html`; para uso 100 % offline, descarga el archivo a `public/` y cambia la ruta.
 - No se usó Tailwind: el CSS es propio (`src/styles.css`) para que el APK funcione sin CDN.
+- Las fichas usan datos e imágenes de TMDB mostrando su atribución; si se usa la API, respeta sus términos de uso.

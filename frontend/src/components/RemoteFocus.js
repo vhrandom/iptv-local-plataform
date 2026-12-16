@@ -52,7 +52,7 @@ export class RemoteFocus {
       return;
     }
     if (e.key === "ContextMenu" || e.key === "Apps" || e.key === "f" || e.key === "F" || e.keyCode === 82) {
-      if (!typing && !dialog) { e.preventDefault(); this.onMenu?.(e); }
+      if (!typing && (!dialog || dialog.id === "infoDialog")) { e.preventDefault(); this.onMenu?.(e); }
     }
   }
 

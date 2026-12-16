@@ -1,14 +1,15 @@
 import { api, getBase, setBase, needsServer } from "./services/api.js";
-import { ChannelGrid, esc, fold } from "./components/ChannelGrid.js?v=6";
-import { SeriesBrowser } from "./components/SeriesBrowser.js?v=6";
-import { EpgGuide } from "./components/EpgGuide.js?v=6";
-import { MediaPlayer } from "./components/MediaPlayer.js?v=6";
-import { RemoteFocus } from "./components/RemoteFocus.js?v=6";
+import { ChannelGrid, esc, fold } from "./components/ChannelGrid.js?v=7";
+import { SeriesBrowser } from "./components/SeriesBrowser.js?v=7";
+import { EpgGuide } from "./components/EpgGuide.js?v=7";
+import { MediaPlayer } from "./components/MediaPlayer.js?v=7";
+import { RemoteFocus } from "./components/RemoteFocus.js?v=7";
+import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=7";
 
 const S = {
   channels: [], favs: new Set(), epg: {}, view: "live", group: "Todos", q: "",
   playing: null, lastFocus: null, selectedSeries: null, selectedSeason: "all",
-  refreshing: false,
+  infoChannel: null, refreshing: false,
 };
 const TABS = [["live", "En vivo"], ["vod", "Películas"], ["series", "Series"], ["guide", "Guía"], ["favs", "Favoritos"]];
 const ICONS = {
@@ -21,7 +22,8 @@ const $app = document.getElementById("app");
 const $player = document.getElementById("player");
 const $setup = document.getElementById("setup");
 const $help = document.getElementById("help");
-let searchTimer = null, statusTimer = null;
+const $info = document.getElementById("infoDialog");
+let searchTimer = null, statusTimer = null, infoRequestId = 0;
 
 function matchesView(c) {
   if (S.view === "vod") return c.type === "vod";
@@ -221,7 +223,7 @@ async function toggleFav(id) {
     setToast("No se pudo guardar el favorito");
     return;
   }
-  if (S.view === "favs" && !on && !player.isOpen) {
+  if (S.view === "favs" && !on && !player.isOpen && !$info?.open) {
     renderResults();
     focusEl('[data-tab="favs"]');
   }
@@ -252,17 +254,40 @@ async function refreshAll() {
   }
 }
 
-function toggleActiveFavorite() {
+async function toggleActiveFavorite() {
   const id = player.isOpen
     ? S.playing?.id
-    : (document.activeElement?.dataset?.id || document.activeElement?.dataset?.fav);
-  if (id) toggleFav(id);
+    : ($info?.open ? S.infoChannel?.id : (document.activeElement?.dataset?.id || document.activeElement?.dataset?.fav));
+  if (!id) return;
+  await toggleFav(id);
+  if ($info?.open && S.infoChannel) updateMovieFavoriteButton($info, S.infoChannel, S.favs);
 }
 
 function play(id, { zap = false } = {}) {
   const ch = S.channels.find(c => c.id === id); if (!ch) return;
   S.playing = ch; S.lastFocus = id; remote.enabled = false;
   zap ? player.zap(ch, S.epg[id]) : player.open(ch, S.epg[id]);
+}
+
+async function openMovieInfo(channel) {
+  if (!$info) { play(channel.id); return; }
+  S.infoChannel = channel;
+  const requestId = ++infoRequestId;
+  $info.innerHTML = renderMovieLoading(channel, S.favs);
+  if (!$info.open) $info.showModal();
+  $info.querySelector("[data-info-play]")?.focus({ preventScroll: true });
+  try {
+    const data = await api.metadata(channel.id);
+    if (requestId !== infoRequestId || !$info.open || S.infoChannel?.id !== channel.id) return;
+    $info.innerHTML = renderMovieInfo(channel, data, S.favs);
+  } catch (error) {
+    if (requestId !== infoRequestId || !$info.open || S.infoChannel?.id !== channel.id) return;
+    $info.innerHTML = renderMovieInfo(channel, {
+      available: false,
+      message: error?.message || "No se pudo consultar TMDB.",
+    }, S.favs);
+  }
+  $info.querySelector("[data-info-play]")?.focus({ preventScroll: true });
 }
 
 function normalizeUrl(value) {
@@ -351,7 +376,10 @@ $app.addEventListener("click", e => {
     S.selectedSeason = t.dataset.season;
     render(); focusEl(`[data-season="${CSS.escape(S.selectedSeason)}"]`);
   } else if (t.dataset.id) {
-    play(t.dataset.id);
+    const channel = S.channels.find(c => c.id === t.dataset.id);
+    if (!channel) return;
+    if (channel.type === "vod") openMovieInfo(channel);
+    else play(channel.id);
   }
 });
 
@@ -374,7 +402,7 @@ document.addEventListener("click", e => {
   const close = e.target.closest?.("[data-dialog-close]");
   if (close) close.closest("dialog")?.close();
 });
-for (const dialog of [$setup, $help].filter(Boolean)) {
+for (const dialog of [$setup, $help, $info].filter(Boolean)) {
   dialog.addEventListener("click", e => {
     if (e.target !== dialog) return;
     if (dialog === $setup && needsServer()) return;
@@ -382,6 +410,43 @@ for (const dialog of [$setup, $help].filter(Boolean)) {
   });
   dialog.addEventListener("cancel", e => {
     if (dialog === $setup && needsServer()) e.preventDefault();
+  });
+}
+
+if ($info) {
+  $info.addEventListener("click", async e => {
+    const playBtn = e.target.closest?.("[data-info-play]");
+    if (playBtn) {
+      const channel = S.infoChannel;
+      if (!channel) return;
+      $info.close();
+      play(channel.id);
+      return;
+    }
+    const favBtn = e.target.closest?.("[data-info-fav]");
+    if (favBtn && S.infoChannel) {
+      const channel = S.infoChannel;
+      favBtn.disabled = true;
+      try {
+        await toggleFav(channel.id);
+      } finally {
+        favBtn.disabled = false;
+        if ($info.open && S.infoChannel?.id === channel.id) {
+          updateMovieFavoriteButton($info, channel, S.favs);
+          favBtn.focus({ preventScroll: true });
+        }
+      }
+    }
+  });
+  $info.addEventListener("close", () => {
+    infoRequestId++;
+    const channel = S.infoChannel;
+    S.infoChannel = null;
+    if (channel && S.view === "favs") {
+      renderResults();
+      if (S.favs.has(channel.id)) focusEl(`[data-id="${CSS.escape(channel.id)}"]`, '[data-tab="favs"]');
+      else focusEl('[data-tab="favs"]');
+    }
   });
 }
 
@@ -420,7 +485,7 @@ setInterval(async () => {
 }, 60000);
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !window.Capacitor?.isNativePlatform?.())
-  navigator.serviceWorker.register("sw.js?v=6")
+  navigator.serviceWorker.register("sw.js?v=7")
     .then(registration => registration.update())
     .catch(error => console.error("No se pudo actualizar el service worker", error));
 

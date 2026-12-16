@@ -17,7 +17,14 @@ async function req(path, opts = {}, timeout = 15000) {
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const r = await fetch(getBase() + path, { ...opts, signal: controller.signal });
-    if (!r.ok) throw new Error(`El servidor respondió HTTP ${r.status}`);
+    if (!r.ok) {
+      let detail = `El servidor respondió HTTP ${r.status}`;
+      try {
+        const body = await r.json();
+        if (typeof body?.detail === "string" && body.detail.trim()) detail = body.detail;
+      } catch { /* la respuesta de error no era JSON */ }
+      throw new Error(detail);
+    }
     return await r.json();
   } catch (error) {
     if (error?.name === "AbortError") throw new Error("Tiempo de espera agotado");
@@ -32,6 +39,7 @@ export const api = {
   channels: () => req("/api/v1/channels"),
   epg: () => req("/api/v1/epg/current"),
   favorites: () => req("/api/v1/favorites"),
+  metadata: channel_id => req(`/api/v1/metadata?channel_id=${encodeURIComponent(channel_id)}`, {}, 30000),
   refresh: () => req("/api/v1/refresh", { method: "POST" }, 60000),
   setFavorite: (channel_id, favorite) => req("/api/v1/favorites", {
     method: "POST", headers: { "Content-Type": "application/json" },

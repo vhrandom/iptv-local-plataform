@@ -1,4 +1,4 @@
-import { esc, favButton } from "./ChannelGrid.js?v=6";
+import { esc, favButton } from "./ChannelGrid.js?v=7";
 
 const compareEpisodes = (a, b) =>
   (a.season ?? Number.MAX_SAFE_INTEGER) - (b.season ?? Number.MAX_SAFE_INTEGER) ||
