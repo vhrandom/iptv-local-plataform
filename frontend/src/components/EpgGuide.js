@@ -1,4 +1,4 @@
-import { esc, pct, favButton } from "./ChannelGrid.js?v=7";
+import { esc, pct, favButton } from "./ChannelGrid.js?v=8";
 
 const hm = iso => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 

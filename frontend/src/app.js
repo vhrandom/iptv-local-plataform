@@ -1,10 +1,10 @@
-import { api, getBase, setBase, needsServer } from "./services/api.js";
-import { ChannelGrid, esc, fold } from "./components/ChannelGrid.js?v=7";
-import { SeriesBrowser } from "./components/SeriesBrowser.js?v=7";
-import { EpgGuide } from "./components/EpgGuide.js?v=7";
-import { MediaPlayer } from "./components/MediaPlayer.js?v=7";
-import { RemoteFocus } from "./components/RemoteFocus.js?v=7";
-import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=7";
+import { api, getBase, setBase, needsServer } from "./services/api.js?v=8";
+import { ChannelGrid, esc, fold } from "./components/ChannelGrid.js?v=8";
+import { SeriesBrowser } from "./components/SeriesBrowser.js?v=8";
+import { EpgGuide } from "./components/EpgGuide.js?v=8";
+import { MediaPlayer } from "./components/MediaPlayer.js?v=8";
+import { RemoteFocus } from "./components/RemoteFocus.js?v=8";
+import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=8";
 
 const S = {
   channels: [], favs: new Set(), epg: {}, view: "live", group: "Todos", q: "",
@@ -485,7 +485,7 @@ setInterval(async () => {
 }, 60000);
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !window.Capacitor?.isNativePlatform?.())
-  navigator.serviceWorker.register("sw.js?v=7")
+  navigator.serviceWorker.register("sw.js?v=8")
     .then(registration => registration.update())
     .catch(error => console.error("No se pudo actualizar el service worker", error));
 
