@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import argparse
+from datetime import datetime
 from pathlib import Path
+import shutil
 from urllib.parse import urljoin, urlsplit
 import requests
 
@@ -184,6 +186,42 @@ def procesar_carpeta_script(nombre_salida="lista_limpia.m3u", max_hilos=20):
   procesar_archivos(archivos_m3u, ruta_salida, max_hilos)
 
 
+def _crear_copia_seguridad(ruta_salida):
+  """Copia la lista actual en backups/filtro-AAAAMMDD-HHMMSS."""
+  base = ruta_salida.parent / "backups" / (
+      f"filtro-{datetime.now():%Y%m%d-%H%M%S}"
+  )
+  carpeta = base
+  indice = 2
+  while carpeta.exists():
+    carpeta = base.with_name(f"{base.name}-{indice}")
+    indice += 1
+  carpeta.mkdir(parents=True)
+  shutil.copy2(ruta_salida, carpeta / ruta_salida.name)
+
+
+def _guardar_lista(ruta_salida, canales_activos):
+  """Escribe el M3U de forma atómica y con copia de seguridad."""
+  ruta_salida = Path(ruta_salida)
+  ruta_salida.parent.mkdir(parents=True, exist_ok=True)
+  contenido = "#EXTM3U\n" + "".join(
+      f"{metadatos}\n{url}\n" for metadatos, url in canales_activos
+  )
+  if ruta_salida.is_file():
+    actual = ruta_salida.read_text(encoding="utf-8", errors="ignore")
+    if actual == contenido:
+      return
+    _crear_copia_seguridad(ruta_salida)
+
+  temporal = ruta_salida.with_name(f".{ruta_salida.name}.tmp")
+  try:
+    temporal.write_text(contenido, encoding="utf-8")
+    temporal.replace(ruta_salida)
+  finally:
+    if temporal.exists():
+      temporal.unlink()
+
+
 def procesar_archivos(archivos_m3u, ruta_salida, max_hilos=20):
   todos_los_canales = []
   urls_vistas = set()
@@ -224,10 +262,7 @@ def procesar_archivos(archivos_m3u, ruta_salida, max_hilos=20):
       nombre_canal = metadatos.split(",")[-1][:35]
       print(f"[{i}/{total}] [{estado}] {nombre_canal}")
 
-  with open(ruta_salida, "w", encoding="utf-8") as f:
-    f.write("#EXTM3U\n")
-    for metadatos, url in canales_activos:
-      f.write(f"{metadatos}\n{url}\n")
+  _guardar_lista(ruta_salida, canales_activos)
 
   print(
       "\nProceso terminado: "
