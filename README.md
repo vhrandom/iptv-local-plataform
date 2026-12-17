@@ -54,6 +54,22 @@ python backend/data/filtrar_idiomas.py --apply --no-tmdb  # sin consultar TMDB
 
 Por defecto procesa todos los `.m3u` de `backend/data/` excepto `sample.m3u`. Antes de sobrescribir una lista crea una copia en `backend/data/backups/idiomas-AAAAMMDD-HHMMSS/` (ignorada por Git). Después de aplicarlo, reinicia el backend o pulsa actualizar para recargar las listas.
 
+### Scraper y verificación offline (opcional)
+`backend/data/buscar_peliculas.py` y `backend/data/filtro.py` permiten buscar, filtrar y verificar listas M3U desde la carpeta local o desde la web:
+
+```bash
+cd backend/data
+python buscar_peliculas.py --dry-run --hilos 10       # extrae y filtra por idioma sin verificar ni escribir
+python buscar_peliculas.py --revisar-cada-horas 12    # reutiliza streams activos recientes del catálogo
+python filtrar_idiomas.py --dry-run
+```
+
+- El escaneo local ignora `backups/`, `.venv/`, `.git/` y `__pycache__/`.
+- El filtro de idioma (español/inglés) se aplica antes de verificar streams; `--no-tmdb` desactiva la consulta a TMDB.
+- La verificación bloquea URLs locales/enlaces internos, limita la concurrencia por servidor, reintenta fallos transitorios y guarda el estado en un catálogo SQLite (`catalogo_scraping.db`, ignorado por Git) para no repetir comprobaciones recientes.
+- Las listas se escriben de forma atómica y, antes de reemplazarlas, se guarda una copia en `backend/data/backups/scraping-AAAAMMDD-HHMMSS/` (o `filtro-...`). Las copias y los `.db` están ignorados por Git.
+- Pruebas: `cd backend/data && python -m unittest test_buscar_peliculas`.
+
 Docker: `docker build -f backend/Dockerfile -t iptv-local . && docker run -p 8000:8000 --env-file .env iptv-local`
 
 ## APK Android TV
