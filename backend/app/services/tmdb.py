@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import time
@@ -12,6 +13,8 @@ from ..core.db import conn
 TMDB_BASE = "https://api.themoviedb.org/3"
 IMAGE_BASE = "https://image.tmdb.org/t/p"
 NOT_FOUND_TTL = 86400
+SEARCH_EXPAND_TTL = 86400
+_search_expand_cache: dict[str, tuple[float, list[str]]] = {}
 
 
 class TMDBError(Exception):
@@ -100,6 +103,84 @@ def score_result(item: dict, title: str, year: str | None) -> float:
     return score
 
 
+def score_series_result(item: dict, title: str, year: str | None) -> float:
+    """Puntúa un resultado de serie de TMDB para escoger la coincidencia más cercana."""
+    target = _normalize_title(title)
+    names = [
+        _normalize_title(item.get("name", "")),
+        _normalize_title(item.get("original_name", "")),
+    ]
+    names = [name for name in names if name]
+    score = 0.0
+    if target and target in names:
+        score += 100
+    elif target and any(target in name or name in target for name in names):
+        score += 45
+
+    first_year = str(item.get("first_air_date") or "")[:4]
+    if year:
+        if first_year == year:
+            score += 80
+        elif first_year:
+            score -= 15
+    try:
+        score += min(float(item.get("popularity") or 0), 100.0) / 200.0
+    except (TypeError, ValueError):
+        pass
+    if int(item.get("vote_count") or 0) >= 20:
+        score += 2
+    return score
+
+
+def normalize_series(details: dict, query_title: str, query_year: str | None) -> dict:
+    credits = details.get("credits") or {}
+    cast = []
+    for person in (credits.get("cast") or [])[:12]:
+        name = person.get("name") or ""
+        if name:
+            cast.append({
+                "id": person.get("id"),
+                "name": name,
+                "character": person.get("character") or "",
+                "profile_url": _image_url(person.get("profile_path"), "w185"),
+            })
+
+    first_air_date = details.get("first_air_date") or ""
+    try:
+        rating = round(float(details.get("vote_average") or 0), 1)
+    except (TypeError, ValueError):
+        rating = 0.0
+    try:
+        vote_count = int(details.get("vote_count") or 0)
+    except (TypeError, ValueError):
+        vote_count = 0
+
+    return {
+        "available": True,
+        "source": "tmdb",
+        "media_type": "tv",
+        "tmdb_id": details.get("id"),
+        "title": details.get("name") or query_title,
+        "original_title": details.get("original_name") or "",
+        "release_date": first_air_date,
+        "year": first_air_date[:4] if first_air_date else (query_year or ""),
+        "overview": details.get("overview") or "",
+        "tagline": details.get("tagline") or "",
+        "rating": rating,
+        "vote_count": vote_count,
+        "genres": [genre.get("name") for genre in (details.get("genres") or []) if genre.get("name")],
+        "poster_url": _image_url(details.get("poster_path"), "w500"),
+        "backdrop_url": _image_url(details.get("backdrop_path"), "w1280"),
+        "cast": cast,
+        "creators": [person.get("name") for person in (details.get("created_by") or []) if person.get("name")],
+        "number_of_seasons": details.get("number_of_seasons") or 0,
+        "number_of_episodes": details.get("number_of_episodes") or 0,
+        "episode_run_time": (details.get("episode_run_time") or [None])[0],
+        "status": details.get("status") or "",
+        "homepage": details.get("homepage") or "",
+    }
+
+
 def normalize_movie(details: dict, query_title: str, query_year: str | None) -> dict:
     credits = details.get("credits") or {}
     cast = []
@@ -160,6 +241,13 @@ def normalize_movie(details: dict, query_title: str, query_year: str | None) -> 
 def _uses_bearer_token() -> bool:
     """TMDB v4 usa tokens JWT; la clave v3 clásica viaja como query param."""
     return settings.TMDB_API_KEY.startswith("eyJ")
+
+
+def _tmdb_headers() -> dict[str, str]:
+    headers = {"Accept": "application/json"}
+    if _uses_bearer_token():
+        headers["Authorization"] = f"Bearer {settings.TMDB_API_KEY}"
+    return headers
 
 
 async def _tmdb_get(client: httpx.AsyncClient, path: str, params: dict) -> dict:
@@ -241,6 +329,125 @@ async def fetch_movie(title: str, year: str | None = None) -> dict:
         raise TMDBError("TMDB devolvió una respuesta no válida.") from exc
 
 
+async def fetch_series(title: str, year: str | None = None) -> dict:
+    """Busca una serie de TV en TMDB y devuelve sus imágenes y ficha resumida."""
+    if not settings.TMDB_API_KEY:
+        raise TMDBError("Configura TMDB_API_KEY en el servidor para ver imágenes de series.")
+    if not title.strip():
+        raise TMDBError("La serie no tiene un título válido para buscar en TMDB.")
+
+    try:
+        headers = {"Accept": "application/json"}
+        if _uses_bearer_token():
+            headers["Authorization"] = f"Bearer {settings.TMDB_API_KEY}"
+        async with httpx.AsyncClient(timeout=settings.TMDB_TIMEOUT, headers=headers) as client:
+            search_params = {"query": title.strip(), "include_adult": "false"}
+            if year:
+                search_params["first_air_date_year"] = year
+            search = await _tmdb_get(client, "/search/tv", search_params)
+            results = search.get("results") or []
+            if not results and year:
+                search_params.pop("first_air_date_year", None)
+                search = await _tmdb_get(client, "/search/tv", search_params)
+                results = search.get("results") or []
+
+            if not results:
+                return {
+                    "available": False,
+                    "reason": "not_found",
+                    "source": "tmdb",
+                    "media_type": "tv",
+                    "title": title,
+                    "year": year or "",
+                    "message": "No se encontró esta serie en TMDB.",
+                }
+
+            best = max(results, key=lambda item: score_series_result(item, title, year))
+            series_id = best.get("id")
+            if not series_id:
+                raise TMDBError("TMDB no devolvió un identificador válido para la serie.")
+            details = await _tmdb_get(
+                client,
+                f"/tv/{series_id}",
+                {"append_to_response": "credits,external_ids"},
+            )
+            return normalize_series(details, title, year)
+    except TMDBError:
+        raise
+    except httpx.TimeoutException as exc:
+        raise TMDBError("Tiempo de espera agotado al consultar TMDB.") from exc
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if status == 401:
+            message = "TMDB rechazó la clave API. Revisa TMDB_API_KEY en el servidor."
+        elif status == 429:
+            message = "TMDB limitó las peticiones. Inténtalo de nuevo en unos minutos."
+        else:
+            message = f"TMDB respondió con error HTTP {status}."
+        raise TMDBError(message) from exc
+    except httpx.HTTPError as exc:
+        raise TMDBError("No se pudo conectar con TMDB.") from exc
+    except ValueError as exc:
+        raise TMDBError("TMDB devolvió una respuesta no válida.") from exc
+
+
+async def expand_search_terms(query: str, limit: int = 8) -> list[str]:
+    """Consulta /search/multi en es-MX y en-US y devuelve títulos únicos para ampliar búsquedas."""
+    clean_query = re.sub(r"\s+", " ", str(query or "")).strip()
+    if len(clean_query) < 2 or not settings.TMDB_API_KEY:
+        return []
+
+    cache_key = clean_query.lower()
+    cached = _search_expand_cache.get(cache_key)
+    if cached is not None:
+        cached_at, cached_terms = cached
+        if time.time() - cached_at < SEARCH_EXPAND_TTL:
+            return list(cached_terms)
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=settings.TMDB_TIMEOUT,
+            headers=_tmdb_headers(),
+        ) as client:
+            responses = await asyncio.gather(
+                _tmdb_get(client, "/search/multi", {
+                    "query": clean_query,
+                    "language": "es-MX",
+                    "include_adult": "false",
+                }),
+                _tmdb_get(client, "/search/multi", {
+                    "query": clean_query,
+                    "language": "en-US",
+                    "include_adult": "false",
+                }),
+            )
+    except (httpx.HTTPError, ValueError):
+        return []
+
+    terms: list[str] = []
+    seen: set[str] = set()
+    for data in responses:
+        for item in (data.get("results") or [])[:limit]:
+            if item.get("media_type") not in ("movie", "tv"):
+                continue
+            for field in ("title", "original_title", "name", "original_name"):
+                value = re.sub(r"\s+", " ", str(item.get(field) or "")).strip()
+                if not value:
+                    continue
+                folded = value.casefold()
+                if folded not in seen:
+                    seen.add(folded)
+                    terms.append(value)
+
+    _search_expand_cache[cache_key] = (time.time(), terms)
+    return list(terms)
+
+
+def series_cache_key(title: str, year: str | None = None) -> str:
+    key = _normalize_title(title)
+    return f"series:{key}:{year or ''}"
+
+
 def read_cache(channel_id: str) -> dict | None:
     with conn() as c:
         row = c.execute(
@@ -275,5 +482,6 @@ def write_cache(channel_id: str, data: dict) -> None:
 
 
 def clear_cache() -> None:
+    _search_expand_cache.clear()
     with conn() as c:
         c.execute("DELETE FROM metadata_cache")

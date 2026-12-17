@@ -40,7 +40,10 @@ export const api = {
   epg: () => req("/api/v1/epg/current"),
   favorites: () => req("/api/v1/favorites"),
   metadata: channel_id => req(`/api/v1/metadata?channel_id=${encodeURIComponent(channel_id)}`, {}, 30000),
+  seriesMetadata: title => req(`/api/v1/series/metadata?title=${encodeURIComponent(title)}`, {}, 30000),
+  expandSearch: q => req(`/api/v1/search/expand?q=${encodeURIComponent(q)}`, {}, 10000),
   refresh: () => req("/api/v1/refresh", { method: "POST" }, 60000),
+  appVersion: () => req("/api/v1/app/version", {}, 10000),
   setFavorite: (channel_id, favorite) => req("/api/v1/favorites", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ channel_id, favorite }),

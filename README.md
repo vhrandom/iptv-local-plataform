@@ -22,8 +22,8 @@ La guía requiere una fuente XMLTV: configura `EPG_SOURCE` con la URL o ruta del
 Si no se configura, el servidor intenta cargar archivos `.xml`, `.xmltv`, `.xml.gz` o `.xmltv.gz` desde `backend/data/`.
 Los `tvg-id` de la M3U deben coincidir con los `channel id` del XMLTV.
 
-### Fichas de películas con TMDB (opcional)
-Al pulsar una película de la pestaña **Películas** se abre una ficha con póster, sinopsis, géneros, duración, valoración y reparto antes de reproducir; la reproducción se inicia con **Ver ahora**.
+### Imágenes y fichas con TMDB (opcional)
+En **Películas**, al seleccionar una película se abre una ficha con póster, sinopsis, géneros, duración, valoración y reparto antes de reproducir. En **Series**, TMDB aporta pósteres al catálogo y una imagen de fondo, sinopsis, valoración y géneros a la vista de cada serie; los capítulos siguen reproduciéndose desde la lista M3U.
 Para rellenar la ficha, copia `.env.example` a `.env` en la raíz del proyecto y pega tu clave de API v3 (o tu Read Access Token v4) de [TMDB](https://www.themoviedb.org/settings/api):
 
 ```bash
@@ -38,9 +38,9 @@ El backend carga `.env` automáticamente al arrancar (las variables reales del e
 TMDB_API_KEY="tu_clave" uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 ```
 
-- Si no hay clave, no hay conexión o TMDB no encuentra la película, la app sigue funcionando y la ficha muestra un aviso; **Ver ahora** sigue disponible.
-- Solo se envía a TMDB el título limpio y el año extraídos del nombre de la película; nunca la URL del stream ni datos personales. La clave se queda en el backend y no se expone en el navegador.
-- Las fichas se guardan en caché en SQLite (`TMDB_CACHE_TTL`, por defecto 30 días) y se vacían al pulsar actualizar o `POST /api/v1/refresh`. `TMDB_LANG` (por defecto `es-ES`) elige el idioma de los textos.
+- Si no hay clave, conexión o coincidencia, la app sigue funcionando: conserva los logos de la lista y permite reproducir las películas y capítulos.
+- Solo se envían a TMDB el título limpio y el año cuando existe; nunca la URL del stream ni datos personales. La clave se queda en el backend y no se expone en el navegador.
+- Fichas e imágenes se guardan en caché en SQLite (`TMDB_CACHE_TTL`, por defecto 30 días) y se vacían al pulsar actualizar o `POST /api/v1/refresh`. `TMDB_LANG` (por defecto `es-ES`) elige el idioma de los textos.
 - No guardes la clave en Git: `.env` está ignorado y `.env.example` solo contiene valores vacíos.
 
 ### Filtrar listas por idioma (español e inglés)
@@ -90,9 +90,21 @@ En `AndroidManifest.xml` añade a `<activity>`/`<application>`:
 - `<category android:name="android.intent.category.LEANBACK_LAUNCHER"/>` en el intent-filter
 Al abrir la app por primera vez pide la dirección del servidor (ej. `http://192.168.1.50:8000`).
 
+En Android la reproducción usa Media3/ExoPlayer nativo mediante el plugin `NativePlayer` (sin HLS.js en WebView). El reproductor incluye controles propios que se ocultan solos a los 4 s: barra superior con volver, título y distintivo EN VIVO; barra inferior con progreso solo en VOD, ±10 s, canal anterior/siguiente en vivo y botón de ajustes. El panel de ajustes se muestra como overlay en la misma ventana (Audio, Subtítulos, Calidad, Velocidad en VOD y Pantalla: Ajustar/Rellenar/Zoom) y recuerda el modo de pantalla y la posición de reproducción. La pestaña **Historial** guarda localmente el progreso de películas y capítulos, permite continuar donde se dejaron y, al terminar un capítulo, inicia automáticamente el siguiente de la serie. Subtítulos grandes, audio focus automático y overlay de error en español con Reintentar/Salir.
+
+### Actualizar la app desde Android (sin USB)
+La app muestra un botón de descarga en la barra superior que abre **Actualizar aplicación**. Allí comprueba la versión publicada por el backend (`GET /api/v1/app/version`), descarga el APK (`GET /api/v1/app/apk`) y abre el instalador del sistema; la primera vez Android pide permitir «Instalar apps desconocidas» para IPTV Local. El APK se descarga desde el propio servidor de la LAN y la actualización conserva favoritos y configuración.
+
+Para publicar una versión nueva:
+1. Sube `versionCode` y `versionName` en `android-wrapper/android/app/build.gradle`.
+2. Genera el APK (`npm run sync` en `android-wrapper` y `./gradlew assembleDebug` en `android-wrapper/android`). El backend lee la versión de `build.gradle` y sirve por defecto `android-wrapper/android/app/build/outputs/apk/debug/app-debug.apk` sin reiniciarse.
+3. En la tablet pulsa el botón de actualizar; el APK debe estar firmado con la misma clave que la versión instalada (el APK debug usa la clave debug local).
+
+Rutas configurables en `.env`: `APK_PATH` (ruta del APK servido), `APK_BUILD_GRADLE` (para leer la versión) y, si hace falta, `APK_VERSION` / `APK_VERSION_CODE`. Si el backend corre en Docker, monta el APK con `-v "$PWD/android-wrapper/android/app/build/outputs/apk/debug:/apk:ro"` y define `APK_PATH=/apk/app-debug.apk`. No expongas estos endpoints a Internet: cualquiera con acceso a la LAN podría descargar el APK.
+
 ## Controles
 Flechas: mover foco · Enter: abrir/seleccionar · ↑/↓ con los controles ocultos o Canal +/−: cambiar canal ·
-Esc/Atrás: salir del reproductor, cerrar la ficha o volver · F o tecla Menú: favorito.
+Esc/Atrás: cerrar ajustes, salir del reproductor, cerrar la ficha o volver · F o tecla Menú: favorito (en el reproductor nativo, Menú abre los ajustes).
 En **Películas**, Enter abre la ficha de TMDB (si está configurada) y **Ver ahora** inicia la reproducción.
 
 ## Notas

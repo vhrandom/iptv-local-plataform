@@ -1,17 +1,20 @@
 // Service worker del shell: cachea solo recursos propios, nunca API ni streams.
-const CACHE = "iptv-shell-v8";
+const CACHE = "iptv-shell-v34";
 const CORE = [
   "./",
   "./index.html",
-  "./styles.css?v=8",
-  "./app.js?v=8",
-  "./components/ChannelGrid.js?v=8",
-  "./components/EpgGuide.js?v=8",
-  "./components/MediaPlayer.js?v=8",
-  "./components/MovieInfo.js?v=8",
-  "./components/RemoteFocus.js?v=8",
-  "./components/SeriesBrowser.js?v=8",
-  "./services/api.js?v=8",
+  "./styles.css?v=33",
+  "./app.js?v=34",
+  "./components/ChannelGrid.js?v=33",
+  "./components/EpgGuide.js?v=33",
+  "./components/MediaPlayer.js?v=33",
+  "./components/MovieInfo.js?v=33",
+  "./components/RemoteFocus.js?v=33",
+  "./components/SeriesBrowser.js?v=33",
+  "./components/UpdateDialog.js?v=33",
+  "./components/WatchHistory.js?v=33",
+  "./services/api.js?v=34",
+  "./services/search.js?v=34",
   "./assets/icon.svg",
   "./manifest.webmanifest",
 ];

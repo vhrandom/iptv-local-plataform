@@ -1,5 +1,5 @@
-import { api } from "../services/api.js?v=8";
-import { esc } from "./ChannelGrid.js?v=8";
+import { api } from "../services/api.js?v=33";
+import { esc } from "./ChannelGrid.js?v=33";
 
 const ICONS = {
   back: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
@@ -16,17 +16,43 @@ const DIRS = {
 };
 
 export class MediaPlayer {
-  constructor(el, { onClose, onZap, onMenu } = {}) {
+  constructor(el, { onClose, onZap, onMenu, onProgress, onEnded } = {}) {
     this.el = el; this.onClose = onClose; this.onZap = onZap; this.onMenu = onMenu;
+    this.onProgress = onProgress; this.onEnded = onEnded;
+    this.lastProgressAt = 0; this.resumePositionSeconds = 0;
     this.hls = null; this.hideTimer = null; this.retryTimer = null; this.statusTimer = null;
     this.retries = 0; this.isLoading = false; this.currentSrc = ""; this.currentOriginalUrl = "";
+    this.nativeActive = false;
+    this.loadRequest = 0;
     // Se registra una sola vez: el elemento #player es persistente entre canales.
     this.el.addEventListener("keydown", e => this.#handleKey(e));
+    window.addEventListener("pagehide", () => this.#destroyHls(), { once: true });
+
+    const nativePlayer = window.Capacitor?.Plugins?.NativePlayer;
+    nativePlayer?.addListener?.("playerClosed", () => {
+      if (this.nativeActive) { this.nativeActive = false; this.close(); }
+      else if (this.isOpen) this.close();
+    });
+    nativePlayer?.addListener?.("zap", ev => {
+      if (!this.nativeActive) return;
+      const dir = String(ev?.direction || "next") === "prev" ? -1 : 1;
+      this.onZap?.(dir);
+    });
+    nativePlayer?.addListener?.("playbackProgress", ev => {
+      if (!this.nativeActive || !this.channel || (ev?.channelId && ev.channelId !== this.channel.id)) return;
+      this.onProgress?.(this.channel, Number(ev.positionMs) / 1000, Number(ev.durationMs) / 1000);
+    });
+    nativePlayer?.addListener?.("playbackEnded", ev => {
+      if (!this.nativeActive || !this.channel || (ev?.channelId && ev.channelId !== this.channel.id)) return;
+      this.onEnded?.(this.channel, Number(ev.positionMs) / 1000, Number(ev.durationMs) / 1000);
+    });
   }
   get isOpen() { return !this.el.hidden; }
 
-  open(channel, info) {
+  open(channel, info, resumePositionSeconds = 0) {
     this.channel = channel; this.retries = 0;
+    this.resumePositionSeconds = Math.max(0, Number(resumePositionSeconds) || 0);
+    this.lastProgressAt = 0;
     clearTimeout(this.hideTimer); clearTimeout(this.retryTimer); clearTimeout(this.statusTimer);
     this.hideTimer = this.retryTimer = this.statusTimer = null;
     this.isLoading = false;
@@ -95,9 +121,33 @@ export class MediaPlayer {
     this.el.onpointermove = () => this.#flashHud();
     this.el.onpointerdown = () => this.#flashHud();
     this.#bindControls();
-    this.#setLoading("Cargando canal…");
+
+    const nativePlayer = window.Capacitor?.Plugins?.NativePlayer;
+    if (window.Capacitor?.isNativePlatform?.() && nativePlayer?.play) {
+      this.#clearStatus();
+      this.el.hidden = true;
+      this.el.innerHTML = "";
+      document.body.classList.remove("player-open");
+      const app = document.getElementById("app");
+      if (app) { app.inert = false; app.removeAttribute("aria-hidden"); }
+      this.nativeActive = true;
+      nativePlayer.play({
+        url: channel.url, title,
+        live: channel.type === "live",
+        id: channel.id,
+      }).catch(error => {
+        this.nativeActive = false;
+        this.close();
+        window.dispatchEvent(new CustomEvent("iptv-player-error", {
+          detail: error?.message || "No se pudo abrir el reproductor nativo.",
+        }));
+      });
+      return;
+    }
+
+    this.#setLoading(channel.type === "vod" || channel.type === "series" ? "Cargando video…" : "Cargando canal…");
     this.el.querySelector('[data-action="play"]')?.focus();
-    this.#load(api.streamUrl(channel.url), channel.url);
+    this.#resolveAndLoad(channel);
     this.#flashHud();
   }
 
@@ -210,6 +260,22 @@ export class MediaPlayer {
     for (const event of ["play", "pause", "timeupdate", "durationchange", "progress", "volumechange", "loadedmetadata"]) {
       v.addEventListener(event, () => this.#updateControls());
     }
+    v.addEventListener("timeupdate", () => this.#reportProgress());
+    v.addEventListener("loadedmetadata", () => {
+      const target = this.resumePositionSeconds;
+      if (target > 5 && Number.isFinite(v.duration) && v.duration > 0) {
+        if (target < v.duration - 15) {
+          try { v.currentTime = target; } catch { /* el formato puede no permitir búsqueda */ }
+        }
+        this.resumePositionSeconds = 0;
+      }
+    });
+    v.addEventListener("ended", () => {
+      const position = Number(v.currentTime) || 0;
+      const duration = Number(v.duration) || 0;
+      this.#reportProgress(true);
+      this.onEnded?.(this.channel, position, duration);
+    });
     v.addEventListener("playing", () => this.#clearStatus());
     v.addEventListener("waiting", () => this.#setLoading("Cargando…"));
     v.addEventListener("stalled", () => this.#setLoading("Reconectando…"));
@@ -226,6 +292,12 @@ export class MediaPlayer {
     });
     v.textTracks?.addEventListener?.("addtrack", () => this.#updateSubtitleOptions());
     v.addEventListener("loadedmetadata", () => this.#updateSubtitleOptions());
+  }
+
+  async #resolveAndLoad(channel) {
+    this.loadRequest = (this.loadRequest || 0) + 1;
+    this.#setLoading(channel.type === "vod" || channel.type === "series" ? "Cargando video…" : "Cargando canal…");
+    this.#load(api.streamUrl(channel.url), channel.url);
   }
 
   #load(src, originalUrl = "") {
@@ -384,20 +456,44 @@ export class MediaPlayer {
     }
   }
 
+  #reportProgress(force = false) {
+    if (this.nativeActive || !this.channel || !["series", "vod"].includes(this.channel.type) || !this.video?.isConnected) return;
+    const now = Date.now();
+    if (!force && now - this.lastProgressAt < 5000) return;
+    const position = Number(this.video.currentTime);
+    if (!Number.isFinite(position)) return;
+    const duration = Number.isFinite(this.video.duration) ? this.video.duration : 0;
+    this.lastProgressAt = now;
+    this.onProgress?.(this.channel, position, duration);
+  }
+
   #updateControls() {
     if (!this.video || !this.el.querySelector(".seek")) return;
     const v = this.video, seek = this.el.querySelector(".seek");
-    const finite = Number.isFinite(v.duration) && v.duration > 0;
-    const seekable = finite || v.seekable.length > 0;
+    const nativeDuration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : null;
+    const isFiniteType = this.channel?.type === "vod" || this.channel?.type === "series";
+    const finiteDuration = nativeDuration;
+    const finite = !!finiteDuration;
+    const seekable = finite || (!isFiniteType && v.seekable.length > 0);
     const start = finite ? 0 : (v.seekable.length ? v.seekable.start(0) : 0);
-    const end = finite ? v.duration : (v.seekable.length ? v.seekable.end(v.seekable.length - 1) : 0);
+    const end = finite ? finiteDuration : (v.seekable.length ? v.seekable.end(v.seekable.length - 1) : 0);
     seek.disabled = !seekable;
     this.el.querySelector('[data-action="back"]').disabled = !seekable;
     this.el.querySelector('[data-action="forward"]').disabled = !seekable;
     seek.max = seekable ? Math.max(0, end - start) : 0;
-    seek.value = seekable ? Math.max(0, v.currentTime - start) : 0;
-    this.el.querySelector(".time-current").textContent = this.#formatTime(v.currentTime - start);
-    this.el.querySelector(".time-duration").textContent = finite ? this.#formatTime(v.duration) : (seekable ? "EN VIVO" : "--:--");
+    if (isFiniteType && !finite) {
+      seek.value = 0;
+      seek.disabled = true;
+      this.el.querySelector('[data-action="back"]').disabled = true;
+      this.el.querySelector('[data-action="forward"]').disabled = true;
+    } else {
+      seek.value = seekable ? Math.max(0, v.currentTime - start) : 0;
+    }
+    const elapsed = isFiniteType && !finite ? v.currentTime : (v.currentTime - start);
+    this.el.querySelector(".time-current").textContent = this.#formatTime(elapsed);
+    this.el.querySelector(".time-duration").textContent = finite
+      ? this.#formatTime(finiteDuration)
+      : (isFiniteType ? "--:--" : (seekable ? "EN VIVO" : "--:--"));
     const play = this.el.querySelector('[data-action="play"]');
     play.innerHTML = v.paused ? ICONS.play : ICONS.pause;
     play.setAttribute("aria-label", v.paused ? "Reproducir" : "Pausar");
@@ -465,9 +561,15 @@ export class MediaPlayer {
   }
 
   // Cambia el título mostrado (zapping) sin cerrar el reproductor.
-  zap(channel, info) { this.#flashHud(); this.open(channel, info); }
+  zap(channel, info, resumePositionSeconds = 0) { this.#flashHud(); this.open(channel, info, resumePositionSeconds); }
 
   close() {
+    if (!this.nativeActive) this.#reportProgress(true);
+    this.nativeActive = false;
+    const nativePlayer = window.Capacitor?.Plugins?.NativePlayer;
+    if (window.Capacitor?.isNativePlatform?.() && nativePlayer?.close) {
+      nativePlayer.close().catch(() => {});
+    }
     clearTimeout(this.hideTimer); clearTimeout(this.retryTimer); clearTimeout(this.statusTimer);
     this.hideTimer = this.retryTimer = this.statusTimer = null; this.isLoading = false;
     this.el.classList.remove("is-loading", "has-error");

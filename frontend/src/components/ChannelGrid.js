@@ -15,7 +15,28 @@ export const favButton = (id, favs) => {
   return `<button type="button" class="fav-btn" data-focus data-fav="${esc(id)}" aria-pressed="${on}" aria-label="${on ? "Quitar de favoritos" : "Añadir a favoritos"}">${favoriteIcon}</button>`;
 };
 
-export function ChannelGrid(channels, { favs, epg, view, q } = {}) {
+export function PosterCard({ type = "vod", value, title, poster = "", posterIsLogo = false, fallback = "PELÍCULA", caption = "", rating = 0, favoriteId = "", favs, ariaLabel = title } = {}) {
+  const isSeries = type === "series";
+  const attr = isSeries ? "data-series" : "data-id";
+  const image = poster
+    ? `<img src="${esc(poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onload="this.parentElement.classList.add('has-image')" onerror="this.remove();this.parentElement.classList.remove('has-image')">`
+    : "";
+  return `<div class="poster-card-wrap">
+    <button type="button" class="poster-card" data-focus ${attr}="${esc(value)}"${isSeries ? "" : ` data-type="${esc(type)}"`} aria-label="${esc(ariaLabel)}">
+      <span class="poster-artwork${posterIsLogo ? " logo-fallback" : ""}">
+        ${image}<span class="poster-artwork-fallback" aria-hidden="true">${esc(fallback)}</span>
+      </span>
+      <span class="poster-card-info">
+        <span class="poster-title">${esc(title)}</span>
+        <span class="poster-caption">${esc(caption)}</span>
+        ${Number(rating) > 0 ? `<span class="poster-rating">★ ${esc(Number(rating).toFixed(1))}</span>` : '<span class="poster-rating" hidden></span>'}
+      </span>
+    </button>
+    ${favoriteId ? favButton(favoriteId, favs) : ""}
+  </div>`;
+}
+
+export function ChannelGrid(channels, { favs, epg, view, q, movieMetadata = new Map() } = {}) {
   if (!channels.length) {
     const msg = q
       ? "No hay resultados para tu búsqueda."
@@ -26,7 +47,26 @@ export function ChannelGrid(channels, { favs, epg, view, q } = {}) {
           : "No hay canales para mostrar.";
     return `<div class="empty">${msg}</div>`;
   }
-  return `<div class="grid">${channels.map(c => {
+  const catalogHeader = view === "vod"
+    ? '<header class="catalog-head"><p class="series-eyebrow">CATÁLOGO</p><h1>Películas</h1><p>Descubre el catálogo y elige qué ver.</p></header>'
+    : "";
+  return `${catalogHeader}<div class="${view === "vod" ? "catalog-grid" : "grid"}">${channels.map(c => {
+    if (c.type === "vod") {
+      const meta = movieMetadata.get(c.id);
+      const hasPoster = !!meta?.poster_url;
+      return PosterCard({
+        type: "vod",
+        value: c.id,
+        title: meta?.title || c.name,
+        poster: meta?.poster_url || c.logo || "",
+        posterIsLogo: !hasPoster && !!c.logo,
+        fallback: "PELÍCULA",
+        caption: meta?.year || c.group || "Película",
+        rating: meta?.rating,
+        favoriteId: c.id,
+        favs,
+      });
+    }
     const now = epg?.[c.id]?.now;
     return `<div class="card-wrap">
       <button type="button" class="card" data-focus data-id="${esc(c.id)}" data-type="${esc(c.type)}">

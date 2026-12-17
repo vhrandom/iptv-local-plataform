@@ -29,6 +29,18 @@ class Settings:
     TMDB_LANG = os.getenv("TMDB_LANG", "es-ES").strip() or "es-ES"
     TMDB_CACHE_TTL = int(os.getenv("TMDB_CACHE_TTL", "2592000"))  # 30 días
     TMDB_TIMEOUT = float(os.getenv("TMDB_TIMEOUT", "10"))
+    # APK para actualizar la app Android desde el propio reproductor.
+    APK_PATH = os.getenv(
+        "APK_PATH",
+        str(ROOT / "android-wrapper" / "android" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"),
+    )
+    APK_BUILD_GRADLE = os.getenv(
+        "APK_BUILD_GRADLE",
+        str(ROOT / "android-wrapper" / "android" / "app" / "build.gradle"),
+    )
+    # Opcionales para sobrescribir la versión publicada sin tocar build.gradle.
+    APK_VERSION = os.getenv("APK_VERSION", "").strip()
+    APK_VERSION_CODE = os.getenv("APK_VERSION_CODE", "").strip()
     # Orígenes permitidos por CORS, separados por coma. El frontend servido por
     # FastAPI es same-origin; solo la app Capacitor necesita estos orígenes.
     CORS_ORIGINS = [

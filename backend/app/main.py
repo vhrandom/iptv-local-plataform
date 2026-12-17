@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from .api import channels, epg, metadata, proxy
+from .api import channels, epg, metadata, proxy, updater
 from .core.config import ROOT, settings
 from .core.db import init_db
 
@@ -18,6 +18,7 @@ app.include_router(channels.router)
 app.include_router(epg.router)
 app.include_router(metadata.router)
 app.include_router(proxy.router)
+app.include_router(updater.router)
 
 # Sirve el frontend: dist/ (compilado) si existe, si no src/ + public/
 fe = ROOT / "frontend"

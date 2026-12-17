@@ -23,7 +23,7 @@ button{cursor:pointer}
 .tab,.chip,.btn{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:clamp(8px,.75vh,14px) clamp(12px,1vw,20px)}
 .tab[aria-selected=true],.chip[aria-pressed=true]{background:var(--accent);color:#14171c;border-color:var(--accent);font-weight:600}
 .btn.primary{background:var(--accent);color:#14171c;border-color:var(--accent);font-weight:600}
-.btn:hover,.icon-btn:hover,.tab:hover,.chip:hover,.card:hover,.series-card:hover,.episode-card:hover,.fav-btn:hover{background:var(--panel-hover)}
+.btn:hover,.icon-btn:hover,.tab:hover,.chip:hover,.card:hover,.poster-card:hover,.episode-card:hover,.fav-btn:hover{background:var(--panel-hover)}
 .tab[aria-selected=true]:hover,.chip[aria-pressed=true]:hover,.btn.primary:hover{background:var(--accent);filter:brightness(1.06)}
 .top-actions{display:flex;gap:8px;align-items:center;margin-left:auto;flex-wrap:wrap}
 .search{flex:1;min-width:min(180px,42vw);max-width:360px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:clamp(8px,.75vh,14px) 14px}
@@ -55,6 +55,8 @@ main{min-height:40vh}
 .empty{padding:48px var(--pad-x);color:var(--mute);text-align:center;font-size:var(--font-base)}
 .empty p{margin:0 0 10px}
 .empty .t{font-size:var(--font-sm)}
+.load-more{display:flex;justify-content:center;padding:12px var(--pad-x) 32px}
+.load-more .btn{min-height:46px}
 .error{color:var(--text)}
 .dialog-actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:10px}
 .dialog-actions.center{justify-content:center}
@@ -71,18 +73,64 @@ main{min-height:40vh}
 .row-wrap .fav-btn{top:50%;right:12px;transform:translateY(-50%)}
 
 .series-browser{padding:12px var(--pad-x) 40px}
-.series-browser h1{margin:8px 0 16px;font-size:clamp(22px,2.6vw,38px)}
-.series-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--card-min),1fr));gap:clamp(10px,1vw,18px)}
-.series-card,.episode-card{display:flex;flex-direction:column;gap:6px;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:clamp(12px,1vw,18px);min-height:84px}
-.series-card{border-color:color-mix(in srgb,var(--accent) 28%,var(--line))}
-.episode-card{flex:1;padding-right:clamp(46px,3.4vw,62px)}
-.series-card .name,.episode-card .name{font-weight:600}
-.series-card .now,.episode-number{color:var(--mute);font-size:var(--font-sm)}
+.catalog-head,.series-catalog-head{margin:8px 0 22px}
+.catalog-head{padding:8px var(--pad-x) 0}
+.catalog-head h1,.series-catalog-head h1{margin:0 0 4px;font-size:clamp(26px,2.8vw,42px)}
+.catalog-head p,.series-catalog-head>p:last-child{margin:0;color:var(--mute)}
+.series-eyebrow{margin:0;color:var(--accent);font-size:var(--font-sm);font-weight:800;letter-spacing:.16em}
+.catalog-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(clamp(150px,13vw,230px),1fr));gap:clamp(14px,1.4vw,24px);padding:4px var(--pad-x) 40px}
+.series-browser .catalog-grid{padding-left:0;padding-right:0}
+.grid .poster-card-wrap{min-width:0}
+.poster-card-wrap{position:relative;min-width:0}
+.poster-card{display:flex;flex-direction:column;gap:0;width:100%;padding:0;text-align:left;background:transparent;border:0;border-radius:var(--radius);overflow:hidden;transition:transform .18s ease,filter .18s ease}
+.poster-card:hover{background:transparent;transform:scale(1.035);z-index:1}
+.poster-artwork{position:relative;display:grid;place-items:center;aspect-ratio:2/3;width:100%;overflow:hidden;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(145deg,#28323d,#101418 70%);box-shadow:0 8px 24px rgba(0,0,0,.24)}
+.poster-artwork img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .25s ease}
+.poster-artwork.logo-fallback img{object-fit:contain;padding:22px;background:#11171d}
+.poster-card:hover .poster-artwork img{transform:scale(1.04)}
+.poster-artwork-fallback{color:rgba(255,255,255,.32);font-size:clamp(22px,2vw,34px);font-weight:900;letter-spacing:.15em}
+.poster-artwork.has-image .poster-artwork-fallback{display:none}
+.poster-card-info{display:flex;flex-direction:column;gap:3px;padding:10px 2px 4px;min-width:0}
+.poster-title{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-weight:700;font-size:clamp(15px,1.12vw,21px);line-height:1.25}
+.poster-caption,.poster-rating,.episode-number{color:var(--mute);font-size:var(--font-sm)}
+.poster-rating{color:var(--accent);font-weight:700}
+.poster-card-wrap .fav-btn{top:8px;right:8px}
+.series-detail{padding-top:0}
+.series-hero{position:relative;display:flex;align-items:flex-end;min-height:clamp(360px,43vw,620px);margin:0 calc(var(--pad-x) * -1) 28px;padding:clamp(24px,4vw,64px) var(--pad-x);overflow:hidden;background:linear-gradient(120deg,#202a33,#101418 72%)}
+.series-hero-backdrop{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 25%;opacity:.58}
+.series-hero-shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(16,20,24,.98) 0%,rgba(16,20,24,.82) 42%,rgba(16,20,24,.25) 100%),linear-gradient(0deg,var(--bg),transparent 42%)}
+.series-hero-content{position:relative;z-index:1;max-width:min(760px,68%)}
+.series-hero-content h1{margin:8px 0 12px;font-size:clamp(32px,5vw,72px);line-height:1.04}
+.series-back{margin-bottom:clamp(24px,4vw,56px)}
+.series-meta{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px;color:#d4dce2;font-size:var(--font-sm)}
+.series-meta span+span:before{content:"·";margin-right:12px;color:var(--mute)}
+.series-overview{max-width:680px;margin:0 0 12px;color:#d3d9de;font-size:clamp(15px,1.2vw,20px);line-height:1.55}
+.series-episode-count{color:var(--mute);font-size:var(--font-sm)}
+.series-hero-poster{position:absolute;z-index:1;right:var(--pad-x);bottom:clamp(26px,4vw,58px);width:clamp(130px,16vw,250px);aspect-ratio:2/3;object-fit:cover;border:1px solid rgba(255,255,255,.18);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.45)}
+.series-episodes-section h2{margin:0;font-size:clamp(22px,2vw,32px)}
+.episode-card{display:flex;flex-direction:column;gap:7px;flex:1;min-height:100px;padding:16px clamp(46px,3.4vw,62px) 16px 18px;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
+.episode-card .name{font-weight:700}
+.episode-play-hint{color:var(--accent);font-size:var(--font-sm);opacity:.85}
 .season-chips{display:flex;gap:8px;margin:12px 0 18px;overflow-x:auto;scrollbar-width:thin}
 .season-chips .chip{white-space:nowrap}
-.series-back{margin-bottom:8px}
 .episode-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(clamp(200px,20vw,300px),1fr));gap:10px}
 .episode-list .card-wrap .fav-btn{top:8px;right:8px}
+.series-credit{margin:24px 0 0;color:var(--mute);font-size:var(--font-sm)}
+.series-credit a{color:inherit}
+.history-page{padding:8px var(--pad-x) 40px}
+.watch-history-list{display:flex;flex-direction:column;gap:12px;max-width:1100px}
+.watch-history-item{display:flex;align-items:center;gap:clamp(14px,2vw,24px);padding:clamp(12px,1.3vw,20px);border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
+.history-artwork{position:relative;display:grid;place-items:center;flex:none;width:clamp(132px,18vw,240px);aspect-ratio:16/9;overflow:hidden;border-radius:8px;background:linear-gradient(145deg,#28323d,#101418 70%);color:rgba(255,255,255,.35);font-size:var(--font-sm);font-weight:800;letter-spacing:.12em}
+.history-artwork img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.history-artwork span{position:relative}
+.history-artwork.has-image span{display:none}
+.history-info{flex:1;min-width:0}
+.history-info h2{margin:0 0 4px;font-size:clamp(17px,1.5vw,24px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.history-subtitle,.history-progress-text{margin:0 0 6px;color:var(--mute);font-size:var(--font-sm)}
+.history-progress{height:5px;margin:10px 0 12px;border-radius:99px;background:var(--line);overflow:hidden}
+.history-progress span{display:block;height:100%;border-radius:inherit;background:var(--accent)}
+.history-play{min-height:42px;padding:8px 18px}
+.history-unavailable{color:var(--mute);font-size:var(--font-sm)}
 
 /* Reproductor */
 .player{position:fixed;inset:0;background:#000;z-index:20}
@@ -138,6 +186,37 @@ dialog input{width:100%;margin:8px 0 14px;padding:10px 12px;background:var(--bg)
 .boot{min-height:60vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--mute);padding:40px var(--pad-x);text-align:center}
 .boot .loading-spinner{width:34px;height:34px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:40;background:rgba(16,20,24,.94);border:1px solid var(--line);color:var(--text);padding:10px 18px;border-radius:999px;font-size:var(--font-sm);box-shadow:0 8px 24px rgba(0,0,0,.45);pointer-events:none;max-width:90vw;text-align:center}
+
+/* Actualización del APK desde la app */
+dialog.update-dialog{width:min(94vw,560px);max-width:min(94vw,560px);padding:0;overflow:hidden}
+.update-panel{position:relative;padding:clamp(20px,2.4vw,30px)}
+.update-close{position:absolute;top:12px;right:12px;display:grid;place-items:center;width:42px;height:42px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--text)}
+.update-close:hover{background:var(--accent);color:#14171c}
+.update-close .ui-icon{width:18px;height:18px}
+.update-head{padding-right:46px}
+.update-kicker{display:inline-block;margin-bottom:8px;color:var(--accent);font-size:clamp(11px,.8vw,13px);font-weight:700;letter-spacing:.09em;text-transform:uppercase}
+.update-head h2{margin:0 0 8px;font-size:clamp(22px,2vw,30px)}
+.update-head p{margin:0 0 16px;max-width:44ch;line-height:1.45}
+.update-versions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
+.update-version-card{display:flex;flex-direction:column;gap:3px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.update-version-card span{color:var(--mute);font-size:clamp(11px,.8vw,13px);text-transform:uppercase;letter-spacing:.06em}
+.update-version-card strong{font-size:clamp(17px,1.4vw,21px)}
+.update-version-card small{color:var(--mute);font-size:var(--font-sm)}
+.update-version-card.is-new{border-color:var(--accent)}
+.update-version-card.is-new strong{color:var(--accent)}
+.update-status{margin:0 0 10px;color:var(--text);font-size:var(--font-sm);line-height:1.45}
+.update-status.is-error{color:#ff9b95}
+.update-progress{height:8px;margin:0 0 8px;border-radius:999px;background:var(--line);overflow:hidden}
+.update-progress span{display:block;height:100%;width:0;background:var(--accent);border-radius:inherit;transition:width .18s linear}
+.update-progress-label{margin:0 0 10px;color:var(--mute);font-size:var(--font-sm)}
+.update-note{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.03);color:var(--mute);font-size:var(--font-sm);line-height:1.45}
+.update-actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:16px}
+.update-actions .btn{min-height:44px}
+@media (max-width:760px){
+  .update-versions{grid-template-columns:1fr}
+  .update-actions{justify-content:stretch}
+  .update-actions .btn{flex:1}
+}
 
 
 /* Ficha de película (TMDB) */
@@ -209,6 +288,16 @@ dialog.info-dialog{width:min(94vw,1040px);max-width:min(94vw,1040px);max-height:
   .row .next{white-space:normal}
   .row-wrap .fav-btn{top:10px;right:8px;transform:none}
   .series-browser{padding-top:8px}
+  .catalog-grid{grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:14px 10px;padding-bottom:28px}
+  .poster-card-info{padding-top:8px}
+  .series-hero{min-height:420px;padding-top:22px;padding-bottom:30px}
+  .series-hero-content{max-width:100%}
+  .series-hero-content h1{max-width:85%;font-size:clamp(30px,8vw,48px)}
+  .series-hero-poster{display:none}
+  .series-hero-shade{background:linear-gradient(90deg,rgba(16,20,24,.94),rgba(16,20,24,.42)),linear-gradient(0deg,var(--bg),transparent 65%)}
+  .watch-history-item{align-items:flex-start;gap:12px;padding:10px}
+  .history-artwork{width:clamp(100px,28vw,150px)}
+  .history-play{padding:7px 12px}
   .player-topbar{align-items:flex-start;gap:12px;padding:20px 16px}
   .player-title-line{align-items:flex-start;flex-direction:column;gap:5px}
   .player-heading p{margin-top:5px}

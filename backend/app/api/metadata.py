@@ -1,10 +1,45 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 from ..core.config import settings
 from ..services import tmdb
 from .channels import channel_cache
 
 router = APIRouter(prefix="/api/v1", tags=["metadata"])
+
+
+@router.get("/search/expand")
+async def search_expand(q: str = Query(..., min_length=2)):
+    clean_q = q.strip()
+    if len(clean_q) < 2:
+        raise HTTPException(400, "La consulta debe tener al menos 2 caracteres.")
+    terms = await tmdb.expand_search_terms(clean_q)
+    return {"query": clean_q, "terms": terms}
+
+
+@router.get("/series/metadata")
+async def series_metadata(title: str, year: str | None = None):
+    clean_title, extracted_year = tmdb.extract_title_year(title)
+    clean_year = year or extracted_year
+    if not clean_title:
+        raise HTTPException(400, "La serie no tiene un título para buscar en TMDB.")
+
+    cache_key = tmdb.series_cache_key(clean_title, clean_year)
+    cached = tmdb.read_cache(cache_key)
+    if cached is not None:
+        return cached
+
+    if not settings.TMDB_API_KEY:
+        raise HTTPException(503, "Configura TMDB_API_KEY en el servidor para ver imágenes de series.")
+
+    try:
+        data = await tmdb.fetch_series(clean_title, clean_year)
+    except tmdb.TMDBError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+    data["query_title"] = clean_title
+    data["query_year"] = clean_year or ""
+    tmdb.write_cache(cache_key, data)
+    return data
 
 
 @router.get("/metadata")

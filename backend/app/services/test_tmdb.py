@@ -76,6 +76,43 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(movie["cast"][1]["profile_url"], "")
         self.assertEqual(movie["directors"], ["Lana Wachowski", "Lilly Wachowski"])
 
+    def test_prefers_series_title_and_first_air_year(self):
+        results = [
+            {"id": 1, "name": "Foundation", "first_air_date": "2010-01-01", "popularity": 10},
+            {"id": 2, "name": "Foundation", "first_air_date": "2021-09-24", "popularity": 20},
+            {"id": 3, "name": "Foundation: Origins", "first_air_date": "2021-01-01", "popularity": 50},
+        ]
+        best = max(results, key=lambda item: tmdb.score_series_result(item, "Foundation", "2021"))
+        self.assertEqual(best["id"], 2)
+
+    def test_normalizes_series_details(self):
+        details = {
+            "id": 123,
+            "name": "The Office",
+            "original_name": "The Office",
+            "first_air_date": "2005-03-24",
+            "overview": "Una oficina muy particular.",
+            "vote_average": 8.6,
+            "vote_count": 5000,
+            "poster_path": "/office.jpg",
+            "backdrop_path": "/office-wide.jpg",
+            "number_of_seasons": 9,
+            "number_of_episodes": 201,
+            "episode_run_time": [22],
+            "genres": [{"name": "Comedia"}],
+            "created_by": [{"name": "Greg Daniels"}],
+            "credits": {"cast": [{"id": 1, "name": "Steve Carell", "character": "Michael Scott", "profile_path": "/steve.jpg"}]},
+        }
+        series = tmdb.normalize_series(details, "The Office", "2005")
+        self.assertTrue(series["available"])
+        self.assertEqual(series["media_type"], "tv")
+        self.assertEqual(series["year"], "2005")
+        self.assertEqual(series["poster_url"], "https://image.tmdb.org/t/p/w500/office.jpg")
+        self.assertEqual(series["backdrop_url"], "https://image.tmdb.org/t/p/w1280/office-wide.jpg")
+        self.assertEqual(series["creators"], ["Greg Daniels"])
+        self.assertEqual(series["number_of_episodes"], 201)
+        self.assertEqual(series["cast"][0]["name"], "Steve Carell")
+
 
 class FakeResponse:
     def __init__(self, status_code, payload):
@@ -223,6 +260,71 @@ class CacheTests(unittest.TestCase):
                 (time.time() - tmdb.NOT_FOUND_TTL - 1, "movie-2"),
             )
         self.assertIsNone(tmdb.read_cache("movie-2"))
+
+
+class ExpandSearchTests(unittest.TestCase):
+    def setUp(self):
+        tmdb._search_expand_cache.clear()
+
+    def tearDown(self):
+        tmdb._search_expand_cache.clear()
+
+    def test_expands_bilingual_terms_and_uses_cache(self):
+        class MultiFakeClient:
+            def __init__(self):
+                self.calls = []
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, url, params=None):
+                self.calls.append((url, dict(params or {})))
+                lang = (params or {}).get("language")
+                if lang == "es-MX":
+                    return FakeResponse(200, {
+                        "results": [
+                            {
+                                "media_type": "movie",
+                                "title": "El Hombre Araña",
+                                "original_title": "Spider-Man",
+                            },
+                            {
+                                "media_type": "person",
+                                "name": "Tom Holland",
+                            },
+                        ],
+                    })
+                return FakeResponse(200, {
+                    "results": [
+                        {
+                            "media_type": "movie",
+                            "title": "Spider-Man",
+                            "original_title": "Spider-Man",
+                        },
+                        {
+                            "media_type": "tv",
+                            "name": "Spider-Man: The Animated Series",
+                            "original_name": "Spider-Man: The Animated Series",
+                        },
+                    ],
+                })
+
+        client = MultiFakeClient()
+        with mock.patch.object(settings, "TMDB_API_KEY", "clave-secreta"), \
+                mock.patch.object(tmdb.httpx, "AsyncClient", return_value=client):
+            terms = asyncio.run(tmdb.expand_search_terms("Spider Man"))
+            cached_terms = asyncio.run(tmdb.expand_search_terms("  spider   man "))
+
+        self.assertEqual(
+            terms,
+            ["El Hombre Araña", "Spider-Man", "Spider-Man: The Animated Series"],
+        )
+        self.assertEqual(cached_terms, terms)
+        self.assertEqual(len(client.calls), 2)
+        self.assertEqual({c[1]["language"] for c in client.calls}, {"es-MX", "en-US"})
 
 
 if __name__ == "__main__":

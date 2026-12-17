@@ -41,6 +41,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Permite instalar actualizaciones del APK descargadas desde el propio servidor. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Android TV: permite instalar también en móviles/tablets -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
