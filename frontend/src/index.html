@@ -3,17 +3,38 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101418">
+  <meta name="theme-color" content="#141414">
   <title>IPTV Local</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon.svg">
-  <link rel="stylesheet" href="styles.css?v=33">
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+  <link rel="stylesheet" href="styles.css?v=46">
+  <link rel="modulepreload" href="app.js?v=46">
+  <link rel="modulepreload" href="services/api.js?v=46">
+  <link rel="modulepreload" href="services/search.js?v=46">
+  <link rel="modulepreload" href="services/seriesStore.js?v=46">
+  <link rel="modulepreload" href="components/ChannelGrid.js?v=46">
+  <link rel="modulepreload" href="components/Home.js?v=46">
+  <link rel="modulepreload" href="components/MediaPlayer.js?v=46">
+  <script src="vendor/hls.min.js?v=46" defer></script>
 </head>
 <body>
   <div id="app"></div>
   <div id="player" class="player" role="dialog" aria-modal="true" aria-label="Reproductor" hidden></div>
   <dialog id="infoDialog" class="info-dialog" aria-labelledby="infoTitle"></dialog>
+  <dialog id="searchPanel" class="search-panel" aria-labelledby="searchPanelTitle">
+    <div class="search-panel-head">
+      <div class="search-panel-title">
+        <p class="series-eyebrow">BUSCAR</p>
+        <h2 id="searchPanelTitle">Buscar</h2>
+      </div>
+      <label class="search-panel-field">
+        <span class="sr-only">Buscar contenido</span>
+        <input id="searchPanelInput" class="search-panel-input" data-focus type="search" placeholder="Películas, series o canales…" autocomplete="off" spellcheck="false">
+      </label>
+      <button type="button" class="btn search-panel-close" data-focus data-dialog-close aria-label="Cerrar búsqueda">Cerrar</button>
+    </div>
+    <div id="searchPanelResults" class="search-panel-results"></div>
+  </dialog>
   <dialog id="updateDialog" class="update-dialog" aria-labelledby="updateTitle"></dialog>
   <dialog id="setup" aria-labelledby="setupTitle">
     <form method="dialog" id="setupForm">
@@ -40,6 +61,6 @@
       <button type="button" class="btn primary" data-focus data-dialog-close>Cerrar</button>
     </div>
   </dialog>
-  <script type="module" src="app.js?v=34"></script>
+  <script type="module" src="app.js?v=46"></script>
 </body>
 </html>

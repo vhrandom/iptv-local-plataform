@@ -357,7 +357,7 @@ def _tmdb_get(tmdb_id: str, content_type: str, token: str) -> str:
     if token.startswith("eyJ"):
         headers["Authorization"] = f"Bearer {token}"
     for endpoint in endpoints:
-        params = {"language": "es-ES"}
+        params = {"language": "es-MX"}
         if not token.startswith("eyJ"):
             params["api_key"] = token
         url = f"https://api.themoviedb.org/3/{endpoint}/{tmdb_id}?{urlencode(params)}"

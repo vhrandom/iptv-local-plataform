@@ -1,5 +1,5 @@
-import { api } from "../services/api.js?v=33";
-import { esc } from "./ChannelGrid.js?v=33";
+import { api } from "../services/api.js?v=46";
+import { esc } from "./ChannelGrid.js?v=46";
 
 const ICONS = {
   back: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
@@ -25,7 +25,7 @@ export class MediaPlayer {
     this.nativeActive = false;
     this.loadRequest = 0;
     // Se registra una sola vez: el elemento #player es persistente entre canales.
-    this.el.addEventListener("keydown", e => this.#handleKey(e));
+    document.addEventListener("keydown", e => this.#handleKey(e));
     window.addEventListener("pagehide", () => this.#destroyHls(), { once: true });
 
     const nativePlayer = window.Capacitor?.Plugins?.NativePlayer;
@@ -69,6 +69,7 @@ export class MediaPlayer {
       : channel.group;
     const app = document.getElementById("app");
     if (app) { app.inert = true; app.setAttribute("aria-hidden", "true"); }
+    document.body.classList.remove("native-player-open");
     document.body.classList.add("player-open");
     this.el.classList.remove("has-error", "is-loading");
     this.el.hidden = false;
@@ -117,7 +118,11 @@ export class MediaPlayer {
       </div>
       <div class="msg" role="alert" hidden></div>`;
     this.video = this.el.querySelector("video");
-    this.el.onclick = () => this.#flashHud();
+    this.el.tabIndex = -1;
+    this.el.onclick = e => {
+      this.#flashHud();
+      if (!(e.target instanceof Element && e.target.closest("[data-focus]"))) this.#ensureFocus();
+    };
     this.el.onpointermove = () => this.#flashHud();
     this.el.onpointerdown = () => this.#flashHud();
     this.#bindControls();
@@ -127,16 +132,21 @@ export class MediaPlayer {
       this.#clearStatus();
       this.el.hidden = true;
       this.el.innerHTML = "";
-      document.body.classList.remove("player-open");
-      const app = document.getElementById("app");
-      if (app) { app.inert = false; app.removeAttribute("aria-hidden"); }
       this.nativeActive = true;
+      // En Android nativo el diálogo del reproductor está fuera del WebView:
+      // ocultamos por completo el catálogo/menús del DOM para no mantener
+      // composiciones WebView detrás mientras se decodifica video.
+      document.body.classList.remove("player-open");
+      document.body.classList.add("native-player-open");
+      const app = document.getElementById("app");
+      if (app) { app.inert = true; app.setAttribute("aria-hidden", "true"); }
       nativePlayer.play({
         url: channel.url, title,
         live: channel.type === "live",
         id: channel.id,
       }).catch(error => {
         this.nativeActive = false;
+        document.body.classList.remove("native-player-open");
         this.close();
         window.dispatchEvent(new CustomEvent("iptv-player-error", {
           detail: error?.message || "No se pudo abrir el reproductor nativo.",
@@ -152,7 +162,10 @@ export class MediaPlayer {
   }
 
   #handleKey(e) {
-    if (!this.isOpen) return;
+    if (!this.isOpen || this.nativeActive) return;
+    if (["Escape", "Backspace", "GoBack", "BrowserBack", "Back"].includes(e.key) || e.keyCode === 4 || e.keyCode === 27) {
+      return;
+    }
     const ui = this.el.querySelector(".player-ui");
     const hidden = !!ui?.classList.contains("hide");
     const zapDir = {
@@ -176,13 +189,40 @@ export class MediaPlayer {
       this.onMenu?.();
       return;
     }
+    const dir = DIRS[e.key] || DIRS[e.keyCode];
+    const isActivate = e.key === "Enter" || e.key === " " || e.keyCode === 13;
+    if (hidden && (dir || isActivate)) {
+      e.preventDefault();
+      this.#flashHud();
+      this.#ensureFocus();
+      return;
+    }
     this.#flashHud();
+    if (!this.#hasControlFocus() && (dir || isActivate)) {
+      e.preventDefault();
+      this.#ensureFocus();
+      return;
+    }
     this.#navigateControls(e);
   }
 
+  #hasControlFocus() {
+    const active = document.activeElement;
+    return active instanceof Element && this.el.contains(active) && active.matches("[data-focus]:not(:disabled)");
+  }
+
+  #ensureFocus() {
+    if (!this.isOpen || this.nativeActive || this.#hasControlFocus()) return;
+    const retry = this.el.querySelector(".msg:not([hidden]) [data-focus]:not(:disabled)");
+    const target = retry || this.el.querySelector('[data-action="play"]:not(:disabled)') || this.el.querySelector("[data-focus]:not(:disabled)");
+    target?.focus({ preventScroll: true });
+  }
+
   #navigateControls(e) {
-    const target = e.target;
-    if (!(target instanceof Element) || !target.matches?.("[data-focus]")) return;
+    const target = e.target instanceof Element && this.el.contains(e.target) && e.target.matches("[data-focus]")
+      ? e.target
+      : document.activeElement;
+    if (!(target instanceof Element) || !this.el.contains(target) || !target.matches?.("[data-focus]")) return;
     const dir = DIRS[e.key] || DIRS[e.keyCode];
     if (!dir) return;
 
@@ -477,15 +517,23 @@ export class MediaPlayer {
     const seekable = finite || (!isFiniteType && v.seekable.length > 0);
     const start = finite ? 0 : (v.seekable.length ? v.seekable.start(0) : 0);
     const end = finite ? finiteDuration : (v.seekable.length ? v.seekable.end(v.seekable.length - 1) : 0);
+    const backBtn = this.el.querySelector('[data-action="back"]');
+    const forwardBtn = this.el.querySelector('[data-action="forward"]');
+    if (!seekable && (document.activeElement === seek || document.activeElement === backBtn || document.activeElement === forwardBtn)) {
+      this.el.querySelector('[data-action="play"]')?.focus({ preventScroll: true });
+    }
     seek.disabled = !seekable;
-    this.el.querySelector('[data-action="back"]').disabled = !seekable;
-    this.el.querySelector('[data-action="forward"]').disabled = !seekable;
+    backBtn.disabled = !seekable;
+    forwardBtn.disabled = !seekable;
     seek.max = seekable ? Math.max(0, end - start) : 0;
     if (isFiniteType && !finite) {
+      if (document.activeElement === seek || document.activeElement === backBtn || document.activeElement === forwardBtn) {
+        this.el.querySelector('[data-action="play"]')?.focus({ preventScroll: true });
+      }
       seek.value = 0;
       seek.disabled = true;
-      this.el.querySelector('[data-action="back"]').disabled = true;
-      this.el.querySelector('[data-action="forward"]').disabled = true;
+      backBtn.disabled = true;
+      forwardBtn.disabled = true;
     } else {
       seek.value = seekable ? Math.max(0, v.currentTime - start) : 0;
     }
@@ -495,13 +543,22 @@ export class MediaPlayer {
       ? this.#formatTime(finiteDuration)
       : (isFiniteType ? "--:--" : (seekable ? "EN VIVO" : "--:--"));
     const play = this.el.querySelector('[data-action="play"]');
-    play.innerHTML = v.paused ? ICONS.play : ICONS.pause;
-    play.setAttribute("aria-label", v.paused ? "Reproducir" : "Pausar");
+    const playState = v.paused ? "paused" : "playing";
+    if (play.dataset.state !== playState) {
+      play.dataset.state = playState;
+      play.innerHTML = v.paused ? ICONS.play : ICONS.pause;
+      play.setAttribute("aria-label", v.paused ? "Reproducir" : "Pausar");
+    }
     const volume = this.el.querySelector(".volume");
-    volume.value = v.muted ? 0 : v.volume;
+    const volumeValue = String(v.muted ? 0 : v.volume);
+    if (volume.value !== volumeValue) volume.value = volumeValue;
     const volumeButton = this.el.querySelector('[data-action="volume"]');
-    volumeButton.innerHTML = v.muted || v.volume === 0 ? ICONS.muted : ICONS.volume;
-    volumeButton.setAttribute("aria-label", v.muted || v.volume === 0 ? "Activar sonido" : "Silenciar");
+    const volumeState = v.muted || v.volume === 0 ? "muted" : "on";
+    if (volumeButton.dataset.state !== volumeState) {
+      volumeButton.dataset.state = volumeState;
+      volumeButton.innerHTML = volumeState === "muted" ? ICONS.muted : ICONS.volume;
+      volumeButton.setAttribute("aria-label", volumeState === "muted" ? "Activar sonido" : "Silenciar");
+    }
   }
 
   #formatTime(seconds) {
@@ -552,7 +609,9 @@ export class MediaPlayer {
 
   #flashHud() {
     const ui = this.el.querySelector(".player-ui"); if (!ui) return;
+    const wasHidden = ui.classList.contains("hide");
     ui.classList.remove("hide"); clearTimeout(this.hideTimer);
+    if (wasHidden || !this.#hasControlFocus()) this.#ensureFocus();
     this.hideTimer = setTimeout(() => {
       if (!this.isOpen || this.isLoading) return;
       if (this.el.querySelector(".msg:not([hidden])")) return;
@@ -581,7 +640,7 @@ export class MediaPlayer {
     this.currentSrc = this.currentOriginalUrl = "";
     const app = document.getElementById("app");
     if (app) { app.inert = false; app.removeAttribute("aria-hidden"); }
-    document.body.classList.remove("player-open");
+    document.body.classList.remove("player-open", "native-player-open");
     this.onClose?.();
   }
 

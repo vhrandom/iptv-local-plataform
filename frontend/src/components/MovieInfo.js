@@ -1,4 +1,4 @@
-import { esc } from "./ChannelGrid.js?v=33";
+import { esc, backdropUrl } from "./ChannelGrid.js?v=46";
 
 const ICONS = {
   close: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
@@ -46,7 +46,7 @@ export function renderMovieInfo(channel, data, favs) {
   const title = data?.title || channel.name || "Película";
   const originalTitle = data?.original_title && data.original_title !== title ? data.original_title : "";
   const poster = data?.poster_url || channel.logo || "";
-  const backdrop = data?.backdrop_url || "";
+  const backdrop = data?.backdrop_url ? backdropUrl(data.backdrop_url) : "";
 
   const meta = [];
   if (data?.year) meta.push(`<span>${esc(data.year)}</span>`);
@@ -80,7 +80,7 @@ export function renderMovieInfo(channel, data, favs) {
           ? `<div class="cast-grid">${cast.map(person => `<article class="cast-card">
               <div class="cast-photo">
                 <span aria-hidden="true">${esc(initials(person.name))}</span>
-                ${person.profile_url ? `<img src="${esc(person.profile_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
+                ${person.profile_url ? `<img src="${esc(person.profile_url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
               </div>
               <strong>${esc(person.name)}</strong>
               ${person.character ? `<small>${esc(person.character)}</small>` : ""}
@@ -92,13 +92,13 @@ export function renderMovieInfo(channel, data, favs) {
   return `<div class="info-panel">
     <button type="button" class="info-close" data-focus data-dialog-close aria-label="Cerrar ficha">${ICONS.close}</button>
     <div class="info-backdrop">
-      ${backdrop ? `<img src="${esc(backdrop)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
+      ${backdrop ? `<img src="${esc(backdrop)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
     </div>
     <div class="info-body">
       <div class="info-top">
         <div class="info-poster">
           <span class="info-poster-fallback">Sin póster</span>
-          ${poster ? `<img src="${esc(poster)}" alt="Póster de ${esc(title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
+          ${poster ? `<img src="${esc(poster)}" alt="Póster de ${esc(title)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
         </div>
         <div class="info-summary">
           <div class="info-title-row">

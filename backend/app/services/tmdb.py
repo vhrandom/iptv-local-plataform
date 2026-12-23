@@ -93,6 +93,10 @@ def score_result(item: dict, title: str, year: str | None) -> float:
             score += 80
         elif release_year:
             score -= 15
+    elif release_year.isdigit():
+        # Desempate suave a favor del remake/versión más reciente cuando no hay año
+        score += (int(release_year) - 1900) * 0.05
+
     try:
         popularity = float(item.get("popularity") or 0)
     except (TypeError, ValueError):
@@ -279,13 +283,13 @@ async def fetch_movie(title: str, year: str | None = None) -> dict:
         ) as client:
             search_params = {"query": title.strip(), "include_adult": "false"}
             if year:
-                search_params["year"] = year
+                search_params["primary_release_year"] = str(year)
             search = await _tmdb_get(client, "/search/movie", search_params)
             results = search.get("results") or []
 
             # Si el año de la lista no coincide, reintentamos sin filtrarlo.
             if not results and year:
-                search_params.pop("year", None)
+                search_params.pop("primary_release_year", None)
                 search = await _tmdb_get(client, "/search/movie", search_params)
                 results = search.get("results") or []
 

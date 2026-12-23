@@ -1,4 +1,4 @@
-import { esc } from "./ChannelGrid.js?v=33";
+import { esc } from "./ChannelGrid.js?v=46";
 
 const CLOSE_ICON = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 

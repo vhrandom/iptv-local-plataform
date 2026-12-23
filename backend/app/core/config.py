@@ -19,14 +19,12 @@ DEFAULT_M3U = ";".join(str(path) for path in DEFAULT_M3U_FILES)
 class Settings:
     # M3U_SOURCE admite varias rutas/URLs separadas por punto y coma.
     M3U_SOURCE = os.getenv("M3U_SOURCE", DEFAULT_M3U)
-    # URL o ruta a XMLTV (.xml o .xml.gz). Opcional.
-    EPG_SOURCE = os.getenv("EPG_SOURCE", "")
     DB_PATH = os.getenv("DB_PATH", str(ROOT / "backend" / "data" / "iptv.db"))
     CACHE_TTL = int(os.getenv("CACHE_TTL", "1800"))  # segundos
     USER_AGENT = os.getenv("USER_AGENT", "Mozilla/5.0 (X11; Linux x86_64) IPTVLocal/1.0")
     # Integración opcional con TMDB para las fichas de películas.
     TMDB_API_KEY = os.getenv("TMDB_API_KEY", "").strip()
-    TMDB_LANG = os.getenv("TMDB_LANG", "es-ES").strip() or "es-ES"
+    TMDB_LANG = os.getenv("TMDB_LANG", "es-MX").strip() or "es-MX"
     TMDB_CACHE_TTL = int(os.getenv("TMDB_CACHE_TTL", "2592000"))  # 30 días
     TMDB_TIMEOUT = float(os.getenv("TMDB_TIMEOUT", "10"))
     # APK para actualizar la app Android desde el propio reproductor.

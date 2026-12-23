@@ -183,7 +183,7 @@ class FetchMovieTests(unittest.TestCase):
         search_url, search_params = client.calls[0]
         self.assertTrue(search_url.endswith("/search/movie"))
         self.assertEqual(search_params["query"], "Matrix")
-        self.assertEqual(search_params["year"], "1999")
+        self.assertEqual(search_params["primary_release_year"], "1999")
         self.assertEqual(search_params["api_key"], "clave-secreta")
         details_params = client.calls[1][1]
         self.assertIn("credits", details_params["append_to_response"])

@@ -1,27 +1,47 @@
-import { esc, favButton, PosterCard } from "./ChannelGrid.js?v=33";
+import { esc, favButton, PosterCard, backdropUrl } from "./ChannelGrid.js?v=46";
 
 const compareEpisodes = (a, b) =>
   (a.season ?? Number.MAX_SAFE_INTEGER) - (b.season ?? Number.MAX_SAFE_INTEGER) ||
   (a.episode ?? Number.MAX_SAFE_INTEGER) - (b.episode ?? Number.MAX_SAFE_INTEGER) ||
   a.name.localeCompare(b.name, "es");
 
-export function SeriesBrowser(channels, { selectedSeries, selectedSeason = "all", favs = new Set(), seriesMetadata = new Map(), visibleLimit = 100 } = {}) {
-  const seriesMap = new Map();
-  for (const channel of channels) {
-    const title = channel.series || channel.name || "Serie sin título";
-    if (!seriesMap.has(title)) seriesMap.set(title, []);
-    seriesMap.get(title).push(channel);
-  }
+const seasonsOf = entry => {
+  if (Array.isArray(entry.seasons)) return entry.seasons;
+  return [...new Set((entry.episodes || []).map(episode => episode.season).filter(value => value != null))]
+    .sort((a, b) => a - b);
+};
+const countOf = entry => entry.episodeCount ?? entry.episodes?.length ?? 0;
+const logoOf = entry => entry.logo || (entry.episodes || []).find(episode => episode.logo)?.logo || "";
+const episodesOf = entry => typeof entry.getEpisodes === "function" ? entry.getEpisodes() : entry.episodes || [];
 
-  const seriesEntries = [...seriesMap.entries()]
-    .map(([title, episodes]) => [title, episodes.sort(compareEpisodes)])
-    .sort(([a], [b]) => a.localeCompare(b, "es"));
+export function SeriesBrowser(channels, { selectedSeries, selectedSeason = "all", favs = new Set(), seriesMetadata = new Map(), visibleLimit = 100, seriesIndex } = {}) {
+  let seriesEntries;
+  if (seriesIndex instanceof Map && seriesIndex.size) {
+    seriesEntries = [...seriesIndex.values()]
+      .sort((a, b) => a.title.localeCompare(b.title, "es"));
+  } else {
+    const seriesMap = new Map();
+    for (const channel of channels) {
+      const title = channel.series || channel.name || "Serie sin título";
+      let entry = seriesMap.get(title);
+      if (!entry) seriesMap.set(title, entry = { title, episodes: [] });
+      entry.episodes.push(channel);
+    }
+    seriesEntries = [...seriesMap.values()]
+      .map(entry => {
+        entry.episodes.sort(compareEpisodes);
+        return entry;
+      })
+      .sort((a, b) => a.title.localeCompare(b.title, "es"));
+  }
 
   if (!seriesEntries.length) {
     return '<div class="empty">No hay series para mostrar.</div>';
   }
 
-  const current = seriesEntries.find(([title]) => title === selectedSeries);
+  const current = selectedSeries
+    ? seriesEntries.find(entry => entry.title === selectedSeries)
+    : null;
   if (!current) {
     return `<section class="series-browser">
       <header class="series-catalog-head">
@@ -29,10 +49,12 @@ export function SeriesBrowser(channels, { selectedSeries, selectedSeason = "all"
         <h1>Series</h1>
         <p>Explora tus series y continúa con cualquier capítulo.</p>
       </header>
-      <div class="catalog-grid">${seriesEntries.slice(0, visibleLimit).map(([title, episodes]) => {
-        const seasons = new Set(episodes.map(episode => episode.season).filter(value => value != null));
+      <div class="catalog-grid">${seriesEntries.slice(0, visibleLimit).map(entry => {
+        const title = entry.title;
+        const count = countOf(entry);
+        const seasons = seasonsOf(entry);
         const meta = seriesMetadata.get(title);
-        const fallbackLogo = episodes.find(episode => episode.logo)?.logo || "";
+        const fallbackLogo = logoOf(entry);
         return PosterCard({
           type: "series",
           value: title,
@@ -40,24 +62,24 @@ export function SeriesBrowser(channels, { selectedSeries, selectedSeason = "all"
           poster: meta?.poster_url || fallbackLogo,
           posterIsLogo: !meta?.poster_url && !!fallbackLogo,
           fallback: "SERIE",
-          caption: `${seasons.size} ${seasons.size === 1 ? "temporada" : "temporadas"} · ${episodes.length} capítulos`,
+          caption: `${seasons.length} ${seasons.length === 1 ? "temporada" : "temporadas"} · ${count} capítulos`,
           rating: meta?.rating,
-          ariaLabel: `${title}, ${seasons.size} temporadas, ${episodes.length} capítulos`,
+          ariaLabel: `${title}, ${seasons.length} temporadas, ${count} capítulos`,
         });
       }).join("")}</div>
       ${seriesEntries.length > visibleLimit ? `<div class="load-more"><button type="button" class="btn primary" data-focus data-load-more>Mostrar más series (${Math.min(visibleLimit, seriesEntries.length - visibleLimit)} de ${seriesEntries.length - visibleLimit})</button></div>` : ""}
     </section>`;
   }
 
-  const [title, episodes] = current;
+  const title = current.title;
+  const episodes = episodesOf(current);
   const meta = seriesMetadata.get(title);
-  const seasons = [...new Set(episodes.map(episode => episode.season).filter(value => value != null))]
-    .sort((a, b) => a - b);
+  const seasons = seasonsOf(current);
   const selectedEpisodes = selectedSeason === "all"
     ? episodes
     : episodes.filter(episode => String(episode.season ?? "none") === selectedSeason);
   const background = meta?.backdrop_url
-    ? `<img class="series-hero-backdrop" src="${esc(meta.backdrop_url)}" alt="" loading="eager" referrerpolicy="no-referrer" onerror="this.remove()">`
+    ? `<img class="series-hero-backdrop" src="${esc(backdropUrl(meta.backdrop_url))}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">`
     : "";
   const renderedEpisodes = selectedEpisodes.slice(0, visibleLimit);
   const overview = String(meta?.overview || "").trim();
@@ -76,7 +98,7 @@ export function SeriesBrowser(channels, { selectedSeries, selectedSeason = "all"
         ${overview ? `<p class="series-overview">${esc(overview)}</p>` : `<p class="series-overview">${episodes.length} capítulos disponibles para reproducir.</p>`}
         <p class="series-episode-count">${seasons.length} ${seasons.length === 1 ? "temporada" : "temporadas"} · ${episodes.length} capítulos disponibles</p>
       </div>
-      ${meta?.poster_url ? `<img class="series-hero-poster" src="${esc(meta.poster_url)}" alt="Póster de ${esc(meta.title || title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
+      ${meta?.poster_url ? `<img class="series-hero-poster" src="${esc(meta.poster_url)}" alt="Póster de ${esc(meta.title || title)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
     </div>
     <div class="series-episodes-section">
       <h2>Capítulos</h2>

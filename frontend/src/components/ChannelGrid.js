@@ -10,6 +10,35 @@ export const pct = p => {
   return Math.max(0, Math.min(100, ((Date.now() - a) / (b - a)) * 100));
 };
 
+// Las tarjetas usan una versión reducida del póster; la ficha conserva la grande.
+export function posterGridUrl(url) {
+  const value = String(url || "");
+  if (!/image\.tmdb\.org\/t\/p\//.test(value)) return value;
+  return value
+    .replace("/t/p/w500/", "/t/p/w342/")
+    .replace("/t/p/w600_and_h900_bestv2/", "/t/p/w342/")
+    .replace("/t/p/w780/", "/t/p/w342/")
+    .replace("/t/p/original/", "/t/p/w342/");
+}
+
+// Limita los fondos (backdrop) a w780 para reducir ~63% la RAM de bitmaps
+// decodificados en Chromecast/TV de 2 GB manteniendo nitidez en 1080p.
+export function backdropUrl(url) {
+  const value = String(url || "");
+  if (!/image\.tmdb\.org\/t\/p\//.test(value)) return value;
+  return value
+    .replace("/t/p/original/", "/t/p/w780/")
+    .replace("/t/p/w1280/", "/t/p/w780/");
+}
+
+export function posterSrcset(url) {
+  const value = String(url || "");
+  if (!/image\.tmdb\.org\/t\/p\//.test(value)) return "";
+  const small = posterGridUrl(value);
+  if (small === value) return "";
+  return `${small} 342w`;
+}
+
 export const favButton = (id, favs) => {
   const on = favs?.has(id);
   return `<button type="button" class="fav-btn" data-focus data-fav="${esc(id)}" aria-pressed="${on}" aria-label="${on ? "Quitar de favoritos" : "Añadir a favoritos"}">${favoriteIcon}</button>`;
@@ -18,8 +47,9 @@ export const favButton = (id, favs) => {
 export function PosterCard({ type = "vod", value, title, poster = "", posterIsLogo = false, fallback = "PELÍCULA", caption = "", rating = 0, favoriteId = "", favs, ariaLabel = title } = {}) {
   const isSeries = type === "series";
   const attr = isSeries ? "data-series" : "data-id";
+  const imageSrc = posterGridUrl(poster);
   const image = poster
-    ? `<img src="${esc(poster)}" alt="" loading="lazy" referrerpolicy="no-referrer" onload="this.parentElement.classList.add('has-image')" onerror="this.remove();this.parentElement.classList.remove('has-image')">`
+    ? `<img src="${esc(imageSrc)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.parentElement.classList.add('has-image')" onerror="this.remove();this.parentElement.classList.remove('has-image')">`
     : "";
   return `<div class="poster-card-wrap">
     <button type="button" class="poster-card" data-focus ${attr}="${esc(value)}"${isSeries ? "" : ` data-type="${esc(type)}"`} aria-label="${esc(ariaLabel)}">
@@ -36,14 +66,24 @@ export function PosterCard({ type = "vod", value, title, poster = "", posterIsLo
   </div>`;
 }
 
-export function ChannelGrid(channels, { favs, epg, view, q, movieMetadata = new Map() } = {}) {
+export function LiveCard(channel) {
+  return `<div class="card-wrap">
+    <button type="button" class="card" data-focus data-id="${esc(channel.id)}" data-type="${esc(channel.type)}">
+      <span class="logo">${channel.logo ? `<img src="${esc(channel.logo)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>
+      <span class="name">${esc(channel.name)}</span>
+      <span class="now">${esc(channel.group || "Sin categoría")}</span>
+    </button>
+  </div>`;
+}
+
+export function ChannelGrid(channels, { view, q, movieMetadata = new Map() } = {}) {
   if (!channels.length) {
     const msg = q
       ? "No hay resultados para tu búsqueda."
       : view === "vod"
         ? 'No hay contenido VOD para mostrar. Revisa que la lista M3U indique group-title="VOD" o tvg-type="movie".'
         : view === "favs"
-          ? "Todavía no tienes favoritos. Pulsa F, Menú o la estrella de un canal para añadirlo."
+          ? "Todavía no tienes favoritos. Pulsa F o Menú en un canal, o añade una película desde su ficha."
           : "No hay canales para mostrar.";
     return `<div class="empty">${msg}</div>`;
   }
@@ -63,19 +103,8 @@ export function ChannelGrid(channels, { favs, epg, view, q, movieMetadata = new 
         fallback: "PELÍCULA",
         caption: meta?.year || c.group || "Película",
         rating: meta?.rating,
-        favoriteId: c.id,
-        favs,
       });
     }
-    const now = epg?.[c.id]?.now;
-    return `<div class="card-wrap">
-      <button type="button" class="card" data-focus data-id="${esc(c.id)}" data-type="${esc(c.type)}">
-        <span class="logo">${c.logo ? `<img src="${esc(c.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>
-        <span class="name">${esc(c.name)}</span>
-        <span class="now">${esc(now?.title || c.group || "Sin categoría")}</span>
-        ${now ? `<span class="bar"><i style="width:${pct(now)}%"></i></span>` : ""}
-      </button>
-      ${favButton(c.id, favs)}
-    </div>`;
+    return LiveCard(c);
   }).join("")}</div>`;
 }

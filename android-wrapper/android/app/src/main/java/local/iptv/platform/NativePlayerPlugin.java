@@ -4,8 +4,10 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Handler;
@@ -15,6 +17,7 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -42,7 +45,12 @@ import androidx.media3.common.TrackGroup;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.CaptionStyleCompat;
 import androidx.media3.ui.PlayerView;
@@ -62,17 +70,21 @@ import java.util.Locale;
 @CapacitorPlugin(name = "NativePlayer")
 public class NativePlayerPlugin extends Plugin {
 
-    private static final int C_BG = 0xFF101418;
-    private static final int C_PANEL = 0xFF171D23;
-    private static final int C_ROW = 0xFF101418;
-    private static final int C_ROW_ACTIVE = 0xFF1D262E;
-    private static final int C_LINE = 0xFF27313A;
-    private static final int C_TEXT = 0xFFE8EDF1;
-    private static final int C_MUTE = 0xFF9AA8B5;
-    private static final int C_ACCENT = 0xFFF2B84B;
-    private static final int C_ACCENT_SOFT = 0x55F2B84B;
-    private static final int C_LIVE = 0xFFE5484D;
-    private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
+    private static final int C_BG = 0xFF141414;
+    private static final int C_PANEL = 0xFF181818;
+    private static final int C_ROW = 0xFF141414;
+    private static final int C_ROW_ACTIVE = 0xFF262626;
+    private static final int C_LINE = 0xFF333333;
+    private static final int C_TEXT = 0xFFFFFFFF;
+    private static final int C_MUTE = 0xFFB3B3B3;
+    private static final int C_ACCENT = 0xFFE50914;
+    private static final int C_ACCENT_SOFT = 0x55E50914;
+    private static final int C_LIVE = 0xFFE50914;
+    private static final int TARGET_BUFFER_BYTES = 12 * 1024 * 1024;
+    private static final float[] SPEEDS = {0.75f, 1f, 1.25f, 1.5f, 2f};
+    private static final long SEEK_STEP_MS = 10000L;
+    private static final long SEEK_APPLY_DELAY_MS = 180L;
+    private static final long SEEK_HOLD_FALLBACK_MS = 500L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -83,7 +95,7 @@ public class NativePlayerPlugin extends Plugin {
     private FrameLayout root;
     private View topShade, bottomShade, panelScrim;
     private LinearLayout topBar, bottomBar, panel, panelRows, errorBox;
-    private TextView titleView, liveBadge, timeView, errorMessage;
+    private TextView titleView, liveBadge, timeView, seekHint, errorMessage;
     private SeekBar seekBar;
     private ProgressBar buffering;
     private ImageButton playButton, centerPlay, rewindButton, forwardButton, prevChannel, nextChannel;
@@ -95,8 +107,10 @@ public class NativePlayerPlugin extends Plugin {
     private boolean isLive = false;
     private boolean controlsVisible = true;
     private boolean panelOpen = false;
+    private String panelScreen = "";
     private boolean errorVisible = false;
     private boolean seeking = false;
+    private long pendingSeekMs = -1L;
     private boolean resumeChecked = false;
     private long pendingResumeMs = 0L;
     private boolean textDisabled = true;
@@ -229,11 +243,14 @@ public class NativePlayerPlugin extends Plugin {
         root.setKeepScreenOn(true);
         root.setFocusable(true);
 
-        playerView = new PlayerView(getContext());
+        playerView = (PlayerView) LayoutInflater.from(getContext())
+                .inflate(R.layout.native_player, root, false);
         playerView.setUseController(false);
         playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER);
         playerView.setKeepContentOnPlayerReset(true);
         playerView.setResizeMode(resizeMode);
+        playerView.setFocusable(false);
+        playerView.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         root.addView(playerView, match());
 
         SubtitleView subtitleView = playerView.getSubtitleView();
@@ -244,6 +261,7 @@ public class NativePlayerPlugin extends Plugin {
         }
 
         View touchLayer = new View(getContext());
+        touchLayer.setFocusable(false);
         touchLayer.setOnClickListener(v -> toggleControls());
         root.addView(touchLayer, match());
 
@@ -298,29 +316,68 @@ public class NativePlayerPlugin extends Plugin {
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setPadding(dp(28), dp(10), dp(28), dp(20));
 
+        seekHint = new TextView(getContext());
+        seekHint.setTextSize(14f);
+        seekHint.setTextColor(C_MUTE);
+        seekHint.setSingleLine(true);
+        seekHint.setEllipsize(TextUtils.TruncateAt.END);
+        seekHint.setGravity(Gravity.CENTER_VERTICAL);
+        seekHint.setVisibility(View.INVISIBLE);
+        bottomBar.addView(seekHint, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(24)));
+
         seekBar = new SeekBar(getContext());
         seekBar.setMax(1000);
         seekBar.setFocusable(true);
+        seekBar.setSplitTrack(false);
+        seekBar.setPadding(dp(16), dp(9), dp(16), dp(9));
+        seekBar.setBackground(stateBackground(Color.TRANSPARENT, 0x33FFFFFF, 14));
+        seekBar.setContentDescription("Barra de tiempo. Izquierda y derecha mueven 10 segundos");
+        styleSeekBar(false);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                 if (!fromUser || player == null || isLive) return;
                 long dur = player.getDuration();
-                if (dur > 0) player.seekTo((long) (dur * (progress / 1000.0)));
+                if (dur <= 0) return;
+                pendingSeekMs = (long) (dur * (progress / 1000.0));
+                seeking = true;
+                timeView.setTextColor(C_ACCENT);
+                timeView.setText(formatTime(pendingSeekMs) + "  /  " + formatTime(dur));
+                seekHint.setText("Ir a " + formatTime(pendingSeekMs));
+                seekHint.setTextColor(C_ACCENT);
+                seekHint.setVisibility(View.VISIBLE);
+                scheduleHide();
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar sb) {
                 seeking = true;
+                handler.removeCallbacks(seekApplyRunnable);
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar sb) {
-                seeking = false;
+                if (pendingSeekMs >= 0) applyPendingSeek();
+                else {
+                    seeking = false;
+                    if (controlsVisible) updateProgress();
+                }
+            }
+        });
+        seekBar.setOnKeyListener((v, keyCode, event) -> handleSeekBarKey(keyCode, event));
+        seekBar.setOnFocusChangeListener((v, hasFocus) -> {
+            styleSeekBar(hasFocus);
+            if (hasFocus) {
+                refreshSeekHint();
+            } else {
+                if (pendingSeekMs >= 0) applyPendingSeek();
+                if (seekHint != null) seekHint.setVisibility(View.INVISIBLE);
+                if (timeView != null) timeView.setTextColor(C_TEXT);
             }
         });
         bottomBar.addView(seekBar, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(34)));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
 
         LinearLayout row = new LinearLayout(getContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -395,7 +452,28 @@ public class NativePlayerPlugin extends Plugin {
 
         buildErrorBox();
 
-        player = new ExoPlayer.Builder(getContext()).build();
+        // Ajustes pensados para Chromecast/TV de 2 GB RAM y redes lentas:
+        // tope estricto de 12 MB de buffer, back-buffer de 5 s, fallback de
+        // decodificadores y redirecciones http/https habituales en listas IPTV.
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                .setConnectTimeoutMs(15000)
+                .setReadTimeoutMs(20000)
+                .setAllowCrossProtocolRedirects(true);
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15000, 45000, 2000, 4000)
+                .setBackBuffer(5000, false)
+                .setTargetBufferBytes(TARGET_BUFFER_BYTES)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build();
+        DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(getContext())
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+                .setEnableDecoderFallback(true);
+        player = new ExoPlayer.Builder(getContext(), renderersFactory)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(
+                        new DefaultDataSource.Factory(getContext(), httpFactory)))
+                .setLoadControl(loadControl)
+                .build();
+        player.setHandleAudioBecomingNoisy(true);
         player.setAudioAttributes(new AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                 .setUsage(C.USAGE_MEDIA)
@@ -443,6 +521,14 @@ public class NativePlayerPlugin extends Plugin {
             @Override
             public void onPlayerError(PlaybackException error) {
                 showError(spanishError(error));
+            }
+
+            @Override
+            public void onTracksChanged(Tracks tracks) {
+                if (!panelOpen || panel == null || panel.getVisibility() != View.VISIBLE) return;
+                if ("Pista de audio".equals(panelScreen)) showAudioPanel();
+                else if ("Subtítulos".equals(panelScreen)) showSubtitlePanel();
+                else if ("Calidad".equals(panelScreen)) showQualityPanel();
             }
         });
         applyDefaultTracks();
@@ -529,25 +615,52 @@ public class NativePlayerPlugin extends Plugin {
             openPanel();
             return true;
         }
-        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY
+                || keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) {
             togglePlay();
             return true;
+        }
+        if (panelOpen) {
+            return false;
+        }
+        if (errorVisible) {
+            if (dialog != null && !isDescendant(dialog.getCurrentFocus(), errorBox) && errorRetry != null) {
+                errorRetry.requestFocus();
+                return isNavKey(keyCode);
+            }
+            return false;
         }
         if (!controlsVisible) {
             if (isLive && (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
                 requestZap(keyCode == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
                 return true;
             }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+            if (isNavKey(keyCode)) {
                 showControls();
-                if (playButton != null) playButton.requestFocus();
+                focusDefaultControl();
                 return true;
             }
             showControls();
             return false;
         }
-        showControls();
+        scheduleHide();
+        if (!hasControlFocus()) {
+            focusDefaultControl();
+            if (isNavKey(keyCode)) return true;
+        }
         return false;
+    }
+
+    private boolean isNavKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                || keyCode == KeyEvent.KEYCODE_SPACE
+                || keyCode == KeyEvent.KEYCODE_DPAD_UP
+                || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
     }
 
     private void requestZap(int direction) {
@@ -571,8 +684,102 @@ public class NativePlayerPlugin extends Plugin {
         long dur = player.getDuration();
         long target = Math.max(0, player.getCurrentPosition() + deltaMs);
         if (dur > 0) target = Math.min(dur, target);
+        pendingSeekMs = -1L;
+        seeking = false;
+        handler.removeCallbacks(seekApplyRunnable);
         player.seekTo(target);
         showControls();
+    }
+
+    private boolean handleSeekBarKey(int keyCode, KeyEvent event) {
+        boolean actionDown = event.getAction() == KeyEvent.ACTION_DOWN;
+        boolean actionUp = event.getAction() == KeyEvent.ACTION_UP;
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (actionDown) {
+                if (player == null || isLive) return true;
+                if (event.getRepeatCount() == 0) {
+                    queueSeek(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? SEEK_STEP_MS : -SEEK_STEP_MS);
+                } else {
+                    scheduleSeekApply(SEEK_HOLD_FALLBACK_MS);
+                }
+            } else if (actionUp && pendingSeekMs >= 0) {
+                scheduleSeekApply(SEEK_APPLY_DELAY_MS);
+            }
+            return true;
+        }
+        if (actionDown && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            if (pendingSeekMs >= 0) applyPendingSeek();
+            else togglePlay();
+            return true;
+        }
+        return false;
+    }
+
+    private void queueSeek(long deltaMs) {
+        if (player == null || isLive) return;
+        long dur = player.getDuration();
+        if (dur <= 0) return;
+        long base = pendingSeekMs >= 0 ? pendingSeekMs : player.getCurrentPosition();
+        long target = Math.max(0, Math.min(dur, base + deltaMs));
+        pendingSeekMs = target;
+        seeking = true;
+        seekBar.setProgress((int) Math.min(1000, Math.round(target * 1000.0 / dur)));
+        timeView.setTextColor(C_ACCENT);
+        timeView.setText(formatTime(target) + "  /  " + formatTime(dur));
+        String arrow = deltaMs >= 0 ? "▶ +" : "◀ -";
+        String step = arrow + (Math.abs(deltaMs) / 1000) + " s";
+        if (target == base) {
+            step = deltaMs < 0 ? "Inicio del video" : "Final del video";
+        }
+        seekHint.setText(step + "   ·   Ir a " + formatTime(target));
+        seekHint.setTextColor(C_ACCENT);
+        seekHint.setVisibility(View.VISIBLE);
+        scheduleHide();
+        scheduleSeekApply(SEEK_HOLD_FALLBACK_MS);
+    }
+
+    private final Runnable seekApplyRunnable = () -> applyPendingSeek();
+
+    private void scheduleSeekApply(long delayMs) {
+        handler.removeCallbacks(seekApplyRunnable);
+        if (pendingSeekMs >= 0) handler.postDelayed(seekApplyRunnable, delayMs);
+    }
+
+    private void applyPendingSeek() {
+        handler.removeCallbacks(seekApplyRunnable);
+        long target = pendingSeekMs;
+        pendingSeekMs = -1L;
+        seeking = false;
+        if (timeView != null) timeView.setTextColor(C_TEXT);
+        if (player != null && !isLive && target >= 0) {
+            player.seekTo(target);
+            long dur = player.getDuration();
+            if (dur > 0 && seekBar != null && timeView != null) {
+                seekBar.setProgress((int) Math.min(1000, Math.round(target * 1000.0 / dur)));
+                timeView.setText(formatTime(target) + "  /  " + formatTime(dur));
+            }
+            lastSave = 0L;
+        }
+        refreshSeekHint();
+        if (controlsVisible) scheduleHide();
+    }
+
+    private void refreshSeekHint() {
+        if (seekHint == null) return;
+        if (isLive) {
+            seekHint.setVisibility(View.GONE);
+            return;
+        }
+        if (seekBar != null && seekBar.hasFocus() && pendingSeekMs < 0) {
+            seekHint.setText("◀ " + (SEEK_STEP_MS / 1000) + " s   ▶ " + (SEEK_STEP_MS / 1000)
+                    + " s   ·   Izquierda / derecha para mover");
+            seekHint.setTextColor(C_MUTE);
+            seekHint.setVisibility(View.VISIBLE);
+        } else if (pendingSeekMs < 0) {
+            seekHint.setVisibility(View.INVISIBLE);
+        }
     }
 
     private void retryPlayback() {
@@ -611,6 +818,7 @@ public class NativePlayerPlugin extends Plugin {
                 .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                .setPreferredAudioLanguages("es-MX", "es-419", "es")
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build());
     }
@@ -621,6 +829,7 @@ public class NativePlayerPlugin extends Plugin {
         if (liveBadge == null) return;
         liveBadge.setVisibility(isLive ? View.VISIBLE : View.GONE);
         seekBar.setVisibility(isLive ? View.GONE : View.VISIBLE);
+        if (seekHint != null) seekHint.setVisibility(isLive ? View.GONE : View.INVISIBLE);
         timeView.setVisibility(isLive ? View.GONE : View.VISIBLE);
         rewindButton.setVisibility(isLive ? View.GONE : View.VISIBLE);
         forwardButton.setVisibility(isLive ? View.GONE : View.VISIBLE);
@@ -641,27 +850,31 @@ public class NativePlayerPlugin extends Plugin {
     private void updateBuffering() {
         if (buffering == null || player == null) return;
         boolean show = player.getPlaybackState() == Player.STATE_BUFFERING && !errorVisible;
-        buffering.setVisibility(show ? View.VISIBLE : View.GONE);
+        int visibility = show ? View.VISIBLE : View.GONE;
+        if (buffering.getVisibility() != visibility) buffering.setVisibility(visibility);
     }
 
     private final Runnable progressRunnable = new Runnable() {
         @Override
         public void run() {
             updateProgress();
-            if (dialog != null && dialog.isShowing()) handler.postDelayed(this, 500);
+            if (dialog != null && dialog.isShowing()) {
+                long delayMs = isLive ? 5000 : (controlsVisible ? 1000 : 2500);
+                handler.postDelayed(this, delayMs);
+            }
         }
     };
 
     private void updateProgress() {
-        if (player == null) return;
-        long pos = Math.max(0, player.getCurrentPosition());
-        long dur = player.getDuration();
-        if (!isLive && dur > 0) {
-            if (!seeking) seekBar.setProgress((int) Math.min(1000, pos * 1000 / dur));
-            timeView.setText(formatTime(pos) + "  /  " + formatTime(dur));
+        if (player == null || isLive) return;
+        if (controlsVisible) {
+            long pos = Math.max(0, player.getCurrentPosition());
+            long dur = player.getDuration();
+            if (dur > 0) {
+                if (!seeking) seekBar.setProgress((int) Math.min(1000, pos * 1000 / dur));
+                timeView.setText(formatTime(pos) + "  /  " + formatTime(dur));
+            }
         }
-        updateBuffering();
-        updatePlayState();
         long now = SystemClock.elapsedRealtime();
         if (!isLive && now - lastSave > 10000) {
             lastSave = now;
@@ -707,9 +920,20 @@ public class NativePlayerPlugin extends Plugin {
 
     private void showControls() {
         if (root == null) return;
+        boolean wasHidden = !controlsVisible;
         controlsVisible = true;
+        if (!panelOpen) {
+            if (topBar != null) topBar.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+            if (bottomBar != null) bottomBar.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+            if (centerPlay != null) centerPlay.setFocusable(true);
+            root.setFocusable(false);
+        }
         setChromeVisibility(View.VISIBLE);
         updatePlayState();
+        updateProgress();
+        if ((wasHidden || !hasControlFocus()) && !panelOpen && !errorVisible) {
+            focusDefaultControl();
+        }
         scheduleHide();
     }
 
@@ -718,8 +942,46 @@ public class NativePlayerPlugin extends Plugin {
         if (!force && (panelOpen || errorVisible)) return;
         if (!force && player != null && !player.getPlayWhenReady()) return;
         controlsVisible = false;
+        if (topBar != null) topBar.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        if (bottomBar != null) bottomBar.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        if (centerPlay != null) centerPlay.setFocusable(false);
         setChromeVisibility(View.GONE);
-        if (!panelOpen) root.requestFocus();
+        if (!panelOpen) {
+            root.setFocusable(true);
+            root.requestFocus();
+        }
+    }
+
+    private void focusDefaultControl() {
+        if (dialog == null || panelOpen || errorVisible) return;
+        View target = playButton != null && playButton.getVisibility() == View.VISIBLE
+                ? playButton
+                : (centerPlay != null && centerPlay.getVisibility() == View.VISIBLE ? centerPlay : null);
+        if (target == null) return;
+        target.requestFocus();
+        target.post(() -> {
+            if (dialog != null && controlsVisible && !panelOpen && !errorVisible && !hasControlFocus()) {
+                target.requestFocus();
+            }
+        });
+    }
+
+    private boolean hasControlFocus() {
+        if (dialog == null) return false;
+        View focused = dialog.getCurrentFocus();
+        if (focused == null || focused == root || focused == playerView) return false;
+        return isDescendant(focused, topBar) || isDescendant(focused, bottomBar) || focused == centerPlay;
+    }
+
+    private boolean isDescendant(View view, View container) {
+        if (view == null || container == null) return false;
+        if (view == container) return true;
+        Object parent = view.getParent();
+        while (parent instanceof View) {
+            if (parent == container) return true;
+            parent = ((View) parent).getParent();
+        }
+        return false;
     }
 
     private void setChromeVisibility(int visibility) {
@@ -732,7 +994,10 @@ public class NativePlayerPlugin extends Plugin {
 
     private void toggleControls() {
         if (controlsVisible) hideControls(true);
-        else showControls();
+        else {
+            showControls();
+            focusDefaultControl();
+        }
     }
 
     // ---------- Panel de ajustes ----------
@@ -754,14 +1019,14 @@ public class NativePlayerPlugin extends Plugin {
     private void closePanel() {
         if (!panelOpen && panel != null && panel.getVisibility() != View.VISIBLE) return;
         panelOpen = false;
+        panelScreen = "";
         if (panelScrim != null) panelScrim.setVisibility(View.GONE);
         if (panel != null) panel.setVisibility(View.GONE);
         if (topBar != null) topBar.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         if (bottomBar != null) bottomBar.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         if (centerPlay != null) centerPlay.setFocusable(true);
-        if (root != null) root.setFocusable(true);
         showControls();
-        if (playButton != null) playButton.requestFocus();
+        focusDefaultControl();
     }
 
     private void showPanelRoot() {
@@ -777,6 +1042,7 @@ public class NativePlayerPlugin extends Plugin {
 
     private void renderPanel(String title, List<Option> options, int depth, boolean showExit) {
         if (panel == null) return;
+        panelScreen = title;
         panel.removeAllViews();
 
         LinearLayout header = new LinearLayout(getContext());
@@ -815,8 +1081,11 @@ public class NativePlayerPlugin extends Plugin {
         panel.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        View selectedRow = null;
         for (Option option : options) {
-            panelRows.addView(panelRow(option, depth));
+            View row = panelRow(option, depth);
+            panelRows.addView(row);
+            if (option.selected && selectedRow == null) selectedRow = row;
         }
 
         if (showExit) {
@@ -830,7 +1099,8 @@ public class NativePlayerPlugin extends Plugin {
             panel.addView(exit, exitLp);
         }
 
-        if (panelRows.getChildCount() > 0) panelRows.getChildAt(0).requestFocus();
+        View target = selectedRow != null ? selectedRow : panelRows.getChildAt(0);
+        if (target != null) target.requestFocus();
     }
 
     private View panelRow(Option option, int depth) {
@@ -840,6 +1110,7 @@ public class NativePlayerPlugin extends Plugin {
         row.setPadding(dp(16), 0, dp(16), 0);
         row.setFocusable(true);
         row.setClickable(true);
+        row.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         row.setBackground(stateBackground(option.selected ? C_ROW_ACTIVE : C_ROW, C_ACCENT_SOFT, 10));
 
         TextView label = new TextView(getContext());
@@ -894,10 +1165,9 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     private boolean isAudioSelected(TrackRef ref) {
-        if (audioIndex >= 0) {
-            return audioGroup == ref.group.getMediaTrackGroup() && audioIndex == ref.index;
-        }
-        return ref.group.isTrackSelected(ref.index);
+        return audioIndex >= 0
+                && audioGroup == ref.group.getMediaTrackGroup()
+                && audioIndex == ref.index;
     }
 
     private boolean isTextSelected(TrackRef ref) {
@@ -914,12 +1184,14 @@ public class NativePlayerPlugin extends Plugin {
             return;
         }
         List<Option> options = new ArrayList<>();
-        for (TrackRef ref : trackRefs(C.TRACK_TYPE_AUDIO)) {
+        options.add(new Option("Automática", null, audioIndex < 0, this::selectAutoAudio));
+        List<TrackRef> refs = trackRefs(C.TRACK_TYPE_AUDIO);
+        for (TrackRef ref : refs) {
             options.add(new Option(trackLabel(ref.format, "Audio", ref.index), null,
                     isAudioSelected(ref), () -> selectAudio(ref)));
         }
-        if (options.isEmpty()) {
-            options.add(new Option("No hay pistas de audio disponibles.", null, false, null));
+        if (refs.isEmpty()) {
+            options.add(new Option("Sin pistas de audio detectadas", null, false, null));
         }
         renderPanel("Pista de audio", options, 1, false);
     }
@@ -930,7 +1202,19 @@ public class NativePlayerPlugin extends Plugin {
         audioIndex = ref.index;
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                 .setOverrideForType(new TrackSelectionOverride(audioGroup, Collections.singletonList(ref.index)))
+                .build());
+        showAudioPanel();
+    }
+
+    private void selectAutoAudio() {
+        if (player == null) return;
+        audioGroup = null;
+        audioIndex = -1;
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                 .build());
         showAudioPanel();
     }
@@ -969,6 +1253,7 @@ public class NativePlayerPlugin extends Plugin {
         textIndex = ref.index;
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setOverrideForType(new TrackSelectionOverride(textGroup, Collections.singletonList(ref.index)))
                 .build());
         showSubtitlePanel();
@@ -996,6 +1281,7 @@ public class NativePlayerPlugin extends Plugin {
         videoGroup = ref.group.getMediaTrackGroup();
         videoIndex = ref.index;
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                 .setOverrideForType(new TrackSelectionOverride(videoGroup, Collections.singletonList(ref.index)))
                 .build());
         showQualityPanel();
@@ -1052,6 +1338,7 @@ public class NativePlayerPlugin extends Plugin {
     // ---------- Etiquetas de estado ----------
 
     private String currentAudioLabel() {
+        if (audioIndex < 0) return "Automática";
         for (TrackRef ref : trackRefs(C.TRACK_TYPE_AUDIO)) {
             if (isAudioSelected(ref)) return trackLabel(ref.format, "Audio", ref.index);
         }
@@ -1222,6 +1509,7 @@ public class NativePlayerPlugin extends Plugin {
         controlsVisible = false;
         errorVisible = false;
         seeking = false;
+        pendingSeekMs = -1L;
         resumeChecked = false;
         currentSpeed = 1f;
         if (current != null) {
@@ -1238,6 +1526,7 @@ public class NativePlayerPlugin extends Plugin {
         root = null;
         playerView = null;
         seekBar = null;
+        seekHint = null;
         timeView = null;
         titleView = null;
         liveBadge = null;
@@ -1288,6 +1577,48 @@ public class NativePlayerPlugin extends Plugin {
         drawable.addState(new int[]{android.R.attr.state_focused}, roundRect(focused, radiusDp));
         drawable.addState(new int[]{}, roundRect(normal, radiusDp));
         return drawable;
+    }
+
+    private void styleSeekBar(boolean focused) {
+        if (seekBar == null) return;
+        seekBar.setProgressDrawable(seekProgressDrawable(focused));
+        seekBar.setThumb(seekThumbDrawable(focused));
+        seekBar.invalidate();
+    }
+
+    private Drawable seekProgressDrawable(boolean focused) {
+        int heightDp = focused ? 12 : 8;
+        GradientDrawable background = new GradientDrawable();
+        background.setShape(GradientDrawable.RECTANGLE);
+        background.setColor(focused ? 0xFF666666 : 0xFF3D3D3D);
+        background.setCornerRadius(dp(heightDp) / 2f);
+        background.setSize(0, dp(heightDp));
+
+        GradientDrawable fill = new GradientDrawable();
+        fill.setShape(GradientDrawable.RECTANGLE);
+        fill.setColor(focused ? 0xFFFF3B46 : C_ACCENT);
+        fill.setCornerRadius(dp(heightDp) / 2f);
+        fill.setSize(0, dp(heightDp));
+
+        ClipDrawable clip = new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL);
+        LayerDrawable layers = new LayerDrawable(new Drawable[]{background, clip});
+        layers.setId(0, android.R.id.background);
+        layers.setId(1, android.R.id.progress);
+        return layers;
+    }
+
+    private Drawable seekThumbDrawable(boolean focused) {
+        int size = dp(focused ? 30 : 22);
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.OVAL);
+        thumb.setSize(size, size);
+        if (focused) {
+            thumb.setColor(0xFFFFFFFF);
+            thumb.setStroke(dp(5), C_ACCENT);
+        } else {
+            thumb.setColor(0xFFE0E0E0);
+        }
+        return thumb;
     }
 
     private ImageButton iconButton(int resId, String description) {

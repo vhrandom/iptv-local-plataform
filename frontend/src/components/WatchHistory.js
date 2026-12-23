@@ -1,4 +1,4 @@
-import { esc } from "./ChannelGrid.js?v=33";
+import { esc } from "./ChannelGrid.js?v=46";
 
 function formatTime(seconds) {
   const total = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -10,8 +10,9 @@ function formatTime(seconds) {
     : `${minutes}:${String(rest).padStart(2, "0")}`;
 }
 
-export function WatchHistory(entries = [], channels = []) {
-  const channelMap = new Map(channels.map(channel => [channel.id, channel]));
+export function WatchHistory(entries = [], channels = [], hasChannel = null) {
+  const channelMap = hasChannel ? null : new Map(channels.map(channel => [channel.id, channel]));
+  const exists = id => hasChannel ? hasChannel(id) : channelMap.has(id);
   const items = [...entries]
     .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))
     .slice(0, 100);
@@ -26,7 +27,7 @@ export function WatchHistory(entries = [], channels = []) {
   return `<section class="history-page">
     <header class="catalog-head"><p class="series-eyebrow">TU ACTIVIDAD</p><h1>Historial</h1><p>Continúa desde donde lo dejaste.</p></header>
     <div class="watch-history-list">${items.map(item => {
-      const channel = channelMap.get(item.id);
+      const available = exists(item.id);
       const title = item.type === "series" ? (item.series || item.title) : item.title;
       const subtitle = item.type === "series"
         ? [item.season != null ? `Temporada ${item.season}` : "", item.episode != null ? `Capítulo ${item.episode}` : "", item.episodeTitle || ""]
@@ -40,7 +41,7 @@ export function WatchHistory(entries = [], channels = []) {
         : `Visto hasta ${formatTime(position)}${duration > 0 ? ` de ${formatTime(duration)}` : ""}`;
       return `<article class="watch-history-item">
         <div class="history-artwork">
-          ${item.logo ? `<img src="${esc(item.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onload="this.parentElement.classList.add('has-image')" onerror="this.remove()">` : ""}
+          ${item.logo ? `<img src="${esc(item.logo)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.parentElement.classList.add('has-image')" onerror="this.remove()">` : ""}
           <span aria-hidden="true">${item.type === "series" ? "SERIE" : "PELÍCULA"}</span>
         </div>
         <div class="history-info">
@@ -48,7 +49,7 @@ export function WatchHistory(entries = [], channels = []) {
           ${subtitle ? `<p class="history-subtitle">${esc(subtitle)}</p>` : ""}
           <p class="history-progress-text">${esc(status)}</p>
           <div class="history-progress" role="progressbar" aria-label="Progreso visto" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}"><span style="width:${progress}%"></span></div>
-          ${channel
+          ${available
             ? `<button type="button" class="btn primary history-play" data-focus data-id="${esc(item.id)}" data-history-play>${item.completed ? "Ver de nuevo" : "Continuar"}</button>`
             : '<span class="history-unavailable">Ya no está en la lista actual.</span>'}
         </div>

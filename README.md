@@ -24,6 +24,12 @@ Los `tvg-id` de la M3U deben coincidir con los `channel id` del XMLTV.
 
 ### Imágenes y fichas con TMDB (opcional)
 En **Películas**, al seleccionar una película se abre una ficha con póster, sinopsis, géneros, duración, valoración y reparto antes de reproducir. En **Series**, TMDB aporta pósteres al catálogo y una imagen de fondo, sinopsis, valoración y géneros a la vista de cada serie; los capítulos siguen reproduciéndose desde la lista M3U.
+
+En **Inicio** se muestran filas horizontales con «Continuar viendo», «Mi lista» (cuando hay favoritos), Películas, Series, Canales en vivo y categorías destacadas, cada una con una tarjeta «Ver todo» al final; los pósteres y fichas se cargan solo al acercarse a la vista y el catálogo completo termina de llegar en segundo plano (primero canales en vivo y después VOD y series). El selector de pestañas mantiene las vistas completas con «Mostrar más».
+
+Con mando o teclado, las flechas recorren cada fila sin saltar a otra, arriba/abajo mantienen la columna y el foco y el desplazamiento de las filas se conservan al recargar el catálogo o al volver de una ficha o del reproductor. Regresar de una categoría abierta desde Inicio devuelve directamente a Inicio con el foco en su tarjeta «Ver todo».
+
+El buscador superior abre un panel dedicado de búsqueda global (películas, series y canales) con el atajo `/` o el botón **Buscar**; recuerda las últimas búsquedas y permite cerrar con **Atrás** o **Esc** sin cambiar de vista. Ignora mayúsculas, tildes, signos y artículos, tolera pequeñas erratas y encuentra equivalencias español/inglés como «spider man» ↔ «el hombre araña», «vengadores» ↔ «avengers» o «caballero de la noche» ↔ «batman». Ordena por relevancia y agrupa variantes duplicadas; si TMDB está configurado, amplía además con sus títulos alternativos.
 Para rellenar la ficha, copia `.env.example` a `.env` en la raíz del proyecto y pega tu clave de API v3 (o tu Read Access Token v4) de [TMDB](https://www.themoviedb.org/settings/api):
 
 ```bash
@@ -109,6 +115,8 @@ En **Películas**, Enter abre la ficha de TMDB (si está configurada) y **Ver ah
 
 ## Notas
 - El proxy `/stream/proxy` reescribe listas .m3u8 para que segmentos y claves pasen también por el servidor. No lo expongas a Internet (cualquiera podría usarlo como relay).
-- HLS.js se carga desde CDN en `index.html`; para uso 100 % offline, descarga el archivo a `public/` y cambia la ruta.
+- HLS.js está incluido en `frontend/public/vendor/hls.min.js` (se copia a `dist/vendor/` y lo cachea el service worker), así que la app no depende de un CDN para funcionar.
+- El backend comprime las respuestas con gzip y sirve `/api/v1/channels` con ETag y `Cache-Control: no-cache`, de modo que el navegador reutiliza el catálogo sin volver a descargar 23 MB si no cambió. Admite además `?type=live`, `?type=vod` y `?type=series` (o varios separados por comas) para cargar el catálogo por partes, y `?compact=1` para entregar series en formato columnar (`series-v1`).
+- En el cliente web, los datos derivados de **Inicio** se memoizan por catálogo, la guía EPG evita re-renderizar si no cambió y el índice de búsqueda se construye en segundo plano en tuplas compactas; en Android TV, `NativePlayer` usa `SurfaceView` con `DefaultLoadControl` de 15–45 s (`15000/45000/2000/4000`, priorizando tiempo sobre tamaño), back-buffer de 5 s, `DefaultRenderersFactory` con renderizadores de extensión y fallback de decodificador (`org.jellyfin.media3:media3-ffmpeg-decoder` para audio AC-3/E-AC-3/DTS), `AudioAttributes` de película con foco de audio y pista preferida en español (`es-MX`, `es-419`, `es`). El panel nativo de **Ajustes** (botón de engranaje o tecla Menú) permite elegir con el mando audio, subtítulos, calidad, velocidad (0.75x–2x) y modo de pantalla (Ajustar/Rellenar/Zoom); mientras el diálogo nativo está abierto el WebView se oculta con `display:none` para no componer el catálogo detrás. Al enfocar la barra de tiempo se resalta con un pulgar y una pista más visibles, y **Izquierda/Derecha** retroceden o avanzan en pasos de 10 s con vista previa de la nueva posición antes de aplicar el salto, sin necesidad de usar los botones −10/+10.
 - No se usó Tailwind: el CSS es propio (`src/styles.css`) para que el APK funcione sin CDN.
 - Las fichas usan datos e imágenes de TMDB mostrando su atribución; si se usa la API, respeta sus términos de uso.
