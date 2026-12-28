@@ -1,4 +1,4 @@
-import { esc, PosterCard, LiveCard, posterGridUrl, backdropUrl, tileHue, initialsOf } from "./ChannelGrid.js?v=51";
+import { esc, PosterCard, LiveCard, posterGridUrl, backdropUrl, tileHue, initialsOf } from "./ChannelGrid.js?v=52";
 
 const ROW_SIZE = 14;
 const HERO_ICONS = {
@@ -32,11 +32,32 @@ function getHomeCatalogData(channels, seriesIndex) {
   }
   const seriesEntries = [...seriesIndex.values()]
     .sort((a, b) => a.title.localeCompare(b.title, "es"));
-  const categoryGroups = [...groupCounts.entries()]
+  const categoryCandidates = [...groupCounts.entries()]
     .filter(([group, count]) => count >= 15 && !/\bcam\b/i.test(cleanGroup(group)))
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 2)
-    .map(([group]) => group);
+    .sort((a, b) => b[1] - a[1]);
+
+  // En Inicio se destaca la categoría de estrenos más reciente (VOD ESTRENOS
+  // 2026) y, como segunda fila, la categoría VOD más numerosa que no sea
+  // "Castellano" ni otra tanda de estrenos.
+  const estrenosYear = group => Number(cleanGroup(group).match(/\bvod\s+estrenos\s+(\d{4})\b/i)?.[1] || 0);
+  const estrenos = categoryCandidates
+    .filter(([group]) => estrenosYear(group) > 0)
+    .sort((a, b) => estrenosYear(b[0]) - estrenosYear(a[0]))[0];
+  const categoryGroups = [];
+  if (estrenos) categoryGroups.push(estrenos[0]);
+  const skipCategory = group => /\b(castellano|adultos|xxx)\b/i.test(cleanGroup(group));
+  for (const [group] of categoryCandidates) {
+    if (categoryGroups.length >= 2) break;
+    if (categoryGroups.includes(group)) continue;
+    if (estrenosYear(group) > 0 || skipCategory(group)) continue;
+    categoryGroups.push(group);
+  }
+  if (categoryGroups.length < 2) {
+    for (const [group] of categoryCandidates) {
+      if (categoryGroups.length >= 2) break;
+      if (!categoryGroups.includes(group)) categoryGroups.push(group);
+    }
+  }
   const categoryItems = new Map();
   for (const group of categoryGroups) categoryItems.set(group, []);
   for (const channel of vod) {
