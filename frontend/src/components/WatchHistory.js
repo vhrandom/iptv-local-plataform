@@ -1,4 +1,4 @@
-import { esc, tileHue, initialsOf } from "./ChannelGrid.js?v=48";
+import { esc, tileHue, initialsOf } from "./ChannelGrid.js?v=49";
 
 const PLAY_ICON = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor" stroke="none"/></svg>';
 

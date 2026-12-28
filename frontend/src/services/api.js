@@ -40,6 +40,10 @@ export const api = {
   favorites: () => req("/api/v1/favorites"),
   metadata: channel_id => req(`/api/v1/metadata?channel_id=${encodeURIComponent(channel_id)}`, {}, 30000),
   seriesMetadata: title => req(`/api/v1/series/metadata?title=${encodeURIComponent(title)}`, {}, 30000),
+  metadataBatch: ({ movies = [], series = [] } = {}) => req("/api/v1/metadata/batch", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ movies, series }),
+  }, 45000),
   seriesCompact: () => req("/api/v1/channels?type=series&compact=1", {}, 60000),
   expandSearch: q => req(`/api/v1/search/expand?q=${encodeURIComponent(q)}`, {}, 10000),
   refresh: () => req("/api/v1/refresh", { method: "POST" }, 60000),

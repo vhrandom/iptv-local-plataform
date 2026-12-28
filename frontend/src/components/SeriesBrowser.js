@@ -1,4 +1,4 @@
-import { esc, favButton, PosterCard, backdropUrl, tileHue } from "./ChannelGrid.js?v=48";
+import { esc, favButton, PosterCard, backdropUrl, tileHue } from "./ChannelGrid.js?v=49";
 
 const BACK_ICON = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
 const PLAY_ICON = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor" stroke="none"/></svg>';

@@ -1,15 +1,15 @@
-import { api, getBase, setBase, needsServer } from "./services/api.js?v=48";
-import { ChannelGrid, esc, posterGridUrl } from "./components/ChannelGrid.js?v=48";
-import { Home, updateHomeHero } from "./components/Home.js?v=48";
-import { SearchResults } from "./components/SearchResults.js?v=48";
-import { SeriesBrowser } from "./components/SeriesBrowser.js?v=48";
-import { WatchHistory } from "./components/WatchHistory.js?v=48";
-import { MediaPlayer } from "./components/MediaPlayer.js?v=48";
-import { RemoteFocus } from "./components/RemoteFocus.js?v=48";
-import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=48";
-import { renderUpdateDialog, formatBytes } from "./components/UpdateDialog.js?v=48";
-import { buildSearchIndex, createSearchMatcher, searchDedupeKey, isLowQuality } from "./services/search.js?v=48";
-import { createSeriesStore } from "./services/seriesStore.js?v=48";
+import { api, getBase, setBase, needsServer } from "./services/api.js?v=49";
+import { ChannelGrid, esc, posterGridUrl } from "./components/ChannelGrid.js?v=49";
+import { Home, updateHomeHero } from "./components/Home.js?v=49";
+import { SearchResults } from "./components/SearchResults.js?v=49";
+import { SeriesBrowser } from "./components/SeriesBrowser.js?v=49";
+import { WatchHistory } from "./components/WatchHistory.js?v=49";
+import { MediaPlayer } from "./components/MediaPlayer.js?v=49";
+import { RemoteFocus } from "./components/RemoteFocus.js?v=49";
+import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=49";
+import { renderUpdateDialog, formatBytes } from "./components/UpdateDialog.js?v=49";
+import { buildSearchIndex, createSearchMatcher, searchDedupeKey, isLowQuality } from "./services/search.js?v=49";
+import { createSeriesStore } from "./services/seriesStore.js?v=49";
 
 const HISTORY_KEY = "iptv_watch_history_v1";
 const RECENT_SEARCH_KEY = "iptv_recent_searches_v1";
@@ -836,12 +836,74 @@ function prefetchNextHomeRow(active) {
     if (!targets.length) continue;
 
     prefetchedHomeRows.add(rowKey);
-    for (const target of targets.slice(0, HOME_PREFETCH_METADATA_LIMIT)) {
-      requestCatalogMetadata(target.type, target.key, { prefetch: true })
-        .then(data => { if (data?.poster_url) warmPoster(data.poster_url); })
-        .catch(() => {});
-    }
+    prefetchMetadataBatch(targets.slice(0, HOME_PREFETCH_METADATA_LIMIT));
     break;
+  }
+}
+
+// Agrupa la precarga de una fila en una sola petición por lotes para reducir
+// el número de llamadas al backend; los elementos que ya estaban en cola se
+// promocionan para que terminen cuanto antes.
+function prefetchMetadataBatch(targets) {
+  const movies = [];
+  const series = [];
+  const entries = [];
+  for (const target of targets) {
+    const map = target.type === "series" ? S.seriesMetadata : S.movieMetadata;
+    if (map.has(target.key)) {
+      warmPoster(map.get(target.key)?.poster_url);
+      continue;
+    }
+    const requestKey = `${target.type}:${target.key}`;
+    if (catalogMetadataPromises.has(requestKey)) {
+      promoteCatalogMetadata(requestKey);
+      continue;
+    }
+    let resolveRequest;
+    const promise = new Promise(resolve => { resolveRequest = resolve; });
+    const entry = { type: target.type, key: target.key, requestKey, resolve: resolveRequest, lowPriority: true };
+    catalogMetadataPromises.set(requestKey, promise);
+    catalogMetadataItems.set(requestKey, entry);
+    const pending = target.type === "series" ? S.seriesMetadataPending : S.movieMetadataPending;
+    pending.add(target.key);
+    entries.push(entry);
+    if (target.type === "series") series.push(target.key);
+    else movies.push(target.key);
+  }
+  if (!entries.length) return;
+
+  api.metadataBatch({ movies, series })
+    .then(result => {
+      for (const entry of entries) {
+        const data = (entry.type === "series" ? result?.series?.[entry.key] : result?.movies?.[entry.key])
+          || { available: false, message: "No se pudo consultar TMDB." };
+        finishCatalogMetadata(entry, data);
+      }
+    })
+    .catch(() => {
+      for (const entry of entries) {
+        finishCatalogMetadata(entry, { available: false, message: "No se pudo consultar TMDB." });
+      }
+    });
+}
+
+function finishCatalogMetadata(item, data) {
+  const map = item.type === "series" ? S.seriesMetadata : S.movieMetadata;
+  const pending = item.type === "series" ? S.seriesMetadataPending : S.movieMetadataPending;
+  setBoundedMeta(map, item.key, data);
+  item.resolve(data);
+  updatePosterCard(item.type, item.key, data);
+  if (data?.poster_url) warmPoster(data.poster_url);
+  pending.delete(item.key);
+  catalogMetadataPromises.delete(item.requestKey);
+  catalogMetadataItems.delete(item.requestKey);
+  if (!item.lowPriority) refreshHomeHero();
+  if (item.type === "series" && S.view === "series" && S.selectedSeries === item.key) {
+    const selector = activeSelector();
+    const scrollY = window.scrollY;
+    renderResults();
+    if (selector) focusEl(selector);
+    window.scrollTo(0, scrollY);
   }
 }
 
@@ -853,32 +915,18 @@ function scheduleHomePrefetch(target) {
 }
 
 async function fetchCatalogMetadata(item) {
-  const map = item.type === "series" ? S.seriesMetadata : S.movieMetadata;
-  const pending = item.type === "series" ? S.seriesMetadataPending : S.movieMetadataPending;
+  let data;
   try {
-    const data = item.type === "series"
+    data = item.type === "series"
       ? await api.seriesMetadata(item.key)
       : await api.metadata(item.key);
-    setBoundedMeta(map, item.key, data);
-    item.resolve(data);
-    updatePosterCard(item.type, item.key, data);
   } catch (error) {
-    const data = { available: false, message: error?.message || "No se pudo consultar TMDB." };
-    setBoundedMeta(map, item.key, data);
-    item.resolve(data);
+    data = { available: false, message: error?.message || "No se pudo consultar TMDB." };
+  }
+  try {
+    finishCatalogMetadata(item, data);
   } finally {
-    pending.delete(item.key);
-    catalogMetadataPromises.delete(item.requestKey);
-    catalogMetadataItems.delete(item.requestKey);
     catalogMetadataActive--;
-    if (!item.lowPriority) refreshHomeHero();
-    if (item.type === "series" && S.view === "series" && S.selectedSeries === item.key) {
-      const selector = activeSelector();
-      const scrollY = window.scrollY;
-      renderResults();
-      if (selector) focusEl(selector);
-      window.scrollTo(0, scrollY);
-    }
     processCatalogMetadataQueue();
   }
 }
@@ -1884,7 +1932,7 @@ window.addEventListener("scroll", () => {
 document.addEventListener("focusin", e => scheduleHomePrefetch(e.target));
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !window.Capacitor?.isNativePlatform?.())
-  navigator.serviceWorker.register("sw.js?v=48")
+  navigator.serviceWorker.register("sw.js?v=49")
     .then(registration => registration.update())
     .catch(error => console.error("No se pudo actualizar el service worker", error));
 

@@ -1,4 +1,4 @@
-import { esc, backdropUrl, tileHue, initialsOf } from "./ChannelGrid.js?v=48";
+import { esc, backdropUrl, tileHue, initialsOf } from "./ChannelGrid.js?v=49";
 
 const ICONS = {
   close: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
