@@ -1,10 +1,12 @@
-import { api } from "../services/api.js?v=46";
-import { esc } from "./ChannelGrid.js?v=46";
+import { api } from "../services/api.js?v=47";
+import { esc } from "./ChannelGrid.js?v=47";
 
 const ICONS = {
   back: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
   play: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor" stroke="none"/></svg>',
   pause: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg>',
+  rewind: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4v6h6"/><path d="M3.9 15a9 9 0 1 0 2-9.4L3.5 10"/><text x="12.4" y="15.2" text-anchor="middle" font-size="6.6" font-weight="700" fill="currentColor" stroke="none">10</text></svg>',
+  forward: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 4v6h-6"/><path d="M20.1 15a9 9 0 1 1-2-9.4l2.4 4.4"/><text x="11.6" y="15.2" text-anchor="middle" font-size="6.6" font-weight="700" fill="currentColor" stroke="none">10</text></svg>',
   volume: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
   muted: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4zM16 9l5 6m0-6-5 6"/></svg>',
   fullscreen: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3"/></svg>',
@@ -84,9 +86,9 @@ export class MediaPlayer {
             </div>
           </header>
           <div class="transport-controls">
-            <button type="button" class="control-btn transport-btn" data-action="back" data-focus aria-label="Retroceder 10 segundos">−10</button>
+            <button type="button" class="control-btn transport-btn" data-action="back" data-focus aria-label="Retroceder 10 segundos">${ICONS.rewind}</button>
             <button type="button" class="control-btn transport-btn play-btn" data-action="play" data-focus aria-label="Pausar">${ICONS.pause}</button>
-            <button type="button" class="control-btn transport-btn" data-action="forward" data-focus aria-label="Adelantar 10 segundos">+10</button>
+            <button type="button" class="control-btn transport-btn" data-action="forward" data-focus aria-label="Adelantar 10 segundos">${ICONS.forward}</button>
           </div>
           <div class="control-dock">
             <div class="seek-row">
@@ -537,6 +539,11 @@ export class MediaPlayer {
     } else {
       seek.value = seekable ? Math.max(0, v.currentTime - start) : 0;
     }
+    const seekMax = Number(seek.max) || 0;
+    const seekPct = seekable && seekMax > 0
+      ? Math.max(0, Math.min(100, (Number(seek.value) / seekMax) * 100))
+      : 0;
+    seek.style.setProperty("--progress", `${seekPct.toFixed(1)}%`);
     const elapsed = isFiniteType && !finite ? v.currentTime : (v.currentTime - start);
     this.el.querySelector(".time-current").textContent = this.#formatTime(elapsed);
     this.el.querySelector(".time-duration").textContent = finite

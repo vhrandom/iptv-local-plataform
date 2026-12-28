@@ -1,15 +1,10 @@
-import { esc, backdropUrl } from "./ChannelGrid.js?v=46";
+import { esc, backdropUrl, tileHue, initialsOf } from "./ChannelGrid.js?v=47";
 
 const ICONS = {
   close: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   play: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor" stroke="none"/></svg>',
   star: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>',
 };
-
-function initials(name) {
-  return String(name || "").trim().split(/\s+/).slice(0, 2)
-    .map(part => part[0] || "").join("").toUpperCase();
-}
 
 export function formatRuntime(minutes) {
   const total = Math.round(Number(minutes) || 0);
@@ -24,19 +19,28 @@ function actionsMarkup(channel, favs, includeFavorite = true) {
   const favorite = !!favs?.has(channel.id);
   return `<div class="info-actions">
     <button type="button" class="btn primary info-play-btn" data-focus data-info-play>${ICONS.play}<span>Ver ahora</span></button>
-    ${includeFavorite ? `<button type="button" class="btn info-fav-btn" data-focus data-info-fav aria-pressed="${favorite}" aria-label="${favorite ? "Quitar de favoritos" : "Añadir a favoritos"}">${ICONS.star}<span data-fav-label>${favorite ? "En favoritos" : "Favorito"}</span></button>` : ""}
-    <button type="button" class="btn" data-focus data-dialog-close>Volver</button>
+    ${includeFavorite ? `<button type="button" class="btn info-fav-btn" data-focus data-info-fav aria-pressed="${favorite}" aria-label="${favorite ? "Quitar de mi lista" : "Añadir a mi lista"}">${ICONS.star}<span data-fav-label>${favorite ? "En mi lista" : "Mi lista"}</span></button>` : ""}
   </div>`;
 }
 
 export function renderMovieLoading(channel, favs) {
+  const hue = tileHue(channel.name);
   return `<div class="info-panel info-loading">
     <button type="button" class="info-close" data-focus data-dialog-close aria-label="Cerrar ficha">${ICONS.close}</button>
-    <div class="info-loading-body">
-      <span class="loading-spinner" aria-hidden="true"></span>
-      <h2 id="infoTitle">${esc(channel.name)}</h2>
-      <p>Buscando sinopsis y reparto en TMDB…</p>
-      ${actionsMarkup(channel, favs, false)}
+    <div class="info-backdrop-sk skeleton" style="--h:${hue}" aria-hidden="true"></div>
+    <div class="info-body">
+      <div class="info-top">
+        <div class="info-poster skeleton" style="--h:${hue}" aria-hidden="true"></div>
+        <div class="info-summary">
+          <h2 id="infoTitle" class="sr-only">${esc(channel.name)}</h2>
+          <div class="skeleton sk-info-title" aria-hidden="true"></div>
+          <div class="skeleton sk-info-meta" aria-hidden="true"></div>
+          <div class="skeleton sk-line" aria-hidden="true"></div>
+          <div class="skeleton sk-line" aria-hidden="true"></div>
+          <div class="skeleton sk-line short" aria-hidden="true"></div>
+          ${actionsMarkup(channel, favs, true)}
+        </div>
+      </div>
     </div>
   </div>`;
 }
@@ -47,6 +51,7 @@ export function renderMovieInfo(channel, data, favs) {
   const originalTitle = data?.original_title && data.original_title !== title ? data.original_title : "";
   const poster = data?.poster_url || channel.logo || "";
   const backdrop = data?.backdrop_url ? backdropUrl(data.backdrop_url) : "";
+  const hue = tileHue(title);
 
   const meta = [];
   if (data?.year) meta.push(`<span>${esc(data.year)}</span>`);
@@ -79,7 +84,7 @@ export function renderMovieInfo(channel, data, favs) {
         ${cast.length
           ? `<div class="cast-grid">${cast.map(person => `<article class="cast-card">
               <div class="cast-photo">
-                <span aria-hidden="true">${esc(initials(person.name))}</span>
+                <span aria-hidden="true">${esc(initialsOf(person.name, 2))}</span>
                 ${person.profile_url ? `<img src="${esc(person.profile_url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
               </div>
               <strong>${esc(person.name)}</strong>
@@ -89,15 +94,15 @@ export function renderMovieInfo(channel, data, favs) {
       </section>`
     : "";
 
-  return `<div class="info-panel">
+  return `<div class="info-panel" style="--h:${hue}">
     <button type="button" class="info-close" data-focus data-dialog-close aria-label="Cerrar ficha">${ICONS.close}</button>
-    <div class="info-backdrop">
+    <div class="info-backdrop${backdrop ? " has-image" : ""}" aria-hidden="true">
       ${backdrop ? `<img src="${esc(backdrop)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
     </div>
     <div class="info-body">
       <div class="info-top">
         <div class="info-poster">
-          <span class="info-poster-fallback">Sin póster</span>
+          <span class="info-poster-fallback" aria-hidden="true">${esc(initialsOf(title))}</span>
           ${poster ? `<img src="${esc(poster)}" alt="Póster de ${esc(title)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
         </div>
         <div class="info-summary">
@@ -123,7 +128,7 @@ export function updateMovieFavoriteButton(root, channel, favs) {
   if (!button || !channel) return;
   const favorite = !!favs?.has(channel.id);
   button.setAttribute("aria-pressed", String(favorite));
-  button.setAttribute("aria-label", favorite ? "Quitar de favoritos" : "Añadir a favoritos");
+  button.setAttribute("aria-label", favorite ? "Quitar de mi lista" : "Añadir a mi lista");
   const label = button.querySelector("[data-fav-label]");
-  if (label) label.textContent = favorite ? "En favoritos" : "Favorito";
+  if (label) label.textContent = favorite ? "En mi lista" : "Mi lista";
 }

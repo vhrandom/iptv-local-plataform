@@ -35,7 +35,7 @@ function isRendered(el) {
   // Las tarjetas dentro de filas/cuadrículas con `content-visibility:auto`
   // pueden no tener rects mientras están fuera de pantalla; siguen siendo
   // enfocables y el navegador las renderiza al recibir el foco.
-  if (!el.closest(".media-row, .poster-card-wrap, .card")) return false;
+  if (!el.closest(".media-row, .poster-card-wrap, .live-card-wrap, .card")) return false;
   for (let node = el; node && node !== document.body; node = node.parentElement) {
     if (node.hidden) return false;
     const style = getComputedStyle(node);
@@ -47,7 +47,7 @@ function isRendered(el) {
 function elementRect(el) {
   const rect = el.getBoundingClientRect();
   if (rect.width || rect.height) return rect;
-  const holder = el.closest(".media-row, .poster-card-wrap, .card");
+  const holder = el.closest(".media-row, .poster-card-wrap, .live-card-wrap, .card");
   return holder ? holder.getBoundingClientRect() : rect;
 }
 
@@ -109,14 +109,15 @@ export class RemoteFocus {
   }
 
   #moveHorizontal(active, dx, root) {
-    // Las pestañas se recorren como una fila y hacen wrap.
+    // Las pestañas se recorren como una fila; al llegar al extremo se deja
+    // paso a la navegación espacial para alcanzar las acciones de la cabecera.
     if (active.classList.contains("tab")) {
       const tabs = focusables(root.querySelector(".tabs") || root);
       const index = tabs.indexOf(active);
       if (index < 0) return false;
-      const next = tabs[(index + dx + tabs.length) % tabs.length];
-      if (next) this.#focus(next);
-      return true;
+      const next = tabs[index + dx];
+      if (next) { this.#focus(next); return true; }
+      return false;
     }
 
     const hero = active.closest(".hero-billboard");
@@ -170,8 +171,8 @@ export class RemoteFocus {
     const hero = active.closest(".hero-billboard");
     if (hero) {
       if (dy < 0) {
-        const tab = root.querySelector('.tab[aria-selected="true"]') || root.querySelector(".tab");
-        if (tab) { this.#focus(tab); return true; }
+        const entry = this.#topEntry(root);
+        if (entry) { this.#focus(entry); return true; }
       } else if (dy > 0) {
         const firstRowItem = root.querySelector("#results .media-row-track [data-focus]:not(:disabled)");
         if (firstRowItem) { this.#focus(firstRowItem); return true; }
@@ -196,14 +197,20 @@ export class RemoteFocus {
       return true;
     }
 
-    // Desde la primera fila, arriba lleva al hero destacado si existe, o a la pestaña activa.
+    // Desde la primera fila, arriba lleva al hero destacado si existe, o a la entrada activa de la cabecera.
     if (dy < 0) {
       const heroBtn = root.querySelector(".hero-billboard [data-focus]:not(:disabled)");
       if (heroBtn) { this.#focus(heroBtn); return true; }
-      const tab = root.querySelector('.tab[aria-selected="true"]') || root.querySelector(".tab");
-      if (tab) { this.#focus(tab); return true; }
+      const entry = this.#topEntry(root);
+      if (entry) { this.#focus(entry); return true; }
     }
     return true;
+  }
+
+  #topEntry(root) {
+    return root.querySelector(".tab[aria-selected='true']")
+      || root.querySelector(".top-link.is-active")
+      || root.querySelector(".tab");
   }
 
   #firstContent(root) {

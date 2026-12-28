@@ -1,15 +1,15 @@
-import { api, getBase, setBase, needsServer } from "./services/api.js?v=46";
-import { ChannelGrid, esc, posterGridUrl } from "./components/ChannelGrid.js?v=46";
-import { Home } from "./components/Home.js?v=46";
-import { SearchResults } from "./components/SearchResults.js?v=46";
-import { SeriesBrowser } from "./components/SeriesBrowser.js?v=46";
-import { WatchHistory } from "./components/WatchHistory.js?v=46";
-import { MediaPlayer } from "./components/MediaPlayer.js?v=46";
-import { RemoteFocus } from "./components/RemoteFocus.js?v=46";
-import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=46";
-import { renderUpdateDialog, formatBytes } from "./components/UpdateDialog.js?v=46";
-import { buildSearchIndex, createSearchMatcher, searchDedupeKey, isLowQuality } from "./services/search.js?v=46";
-import { createSeriesStore } from "./services/seriesStore.js?v=46";
+import { api, getBase, setBase, needsServer } from "./services/api.js?v=47";
+import { ChannelGrid, esc, posterGridUrl } from "./components/ChannelGrid.js?v=47";
+import { Home, updateHomeHero } from "./components/Home.js?v=47";
+import { SearchResults } from "./components/SearchResults.js?v=47";
+import { SeriesBrowser } from "./components/SeriesBrowser.js?v=47";
+import { WatchHistory } from "./components/WatchHistory.js?v=47";
+import { MediaPlayer } from "./components/MediaPlayer.js?v=47";
+import { RemoteFocus } from "./components/RemoteFocus.js?v=47";
+import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=47";
+import { renderUpdateDialog, formatBytes } from "./components/UpdateDialog.js?v=47";
+import { buildSearchIndex, createSearchMatcher, searchDedupeKey, isLowQuality } from "./services/search.js?v=47";
+import { createSeriesStore } from "./services/seriesStore.js?v=47";
 
 const HISTORY_KEY = "iptv_watch_history_v1";
 const RECENT_SEARCH_KEY = "iptv_recent_searches_v1";
@@ -61,13 +61,16 @@ const S = {
   pageSize: isLowRamDevice ? 40 : 60,
   visibleLimit: isLowRamDevice ? 40 : 60,
 };
-const TABS = [["home", "Inicio"], ["live", "En vivo"], ["vod", "Películas"], ["series", "Series"], ["favs", "Favoritos"], ["history", "Historial"]];
+const TABS = [["home", "Inicio"], ["live", "En vivo"], ["vod", "Películas"], ["series", "Series"]];
+const TOP_LINKS = [["favs", "Mi lista", "favorite"], ["history", "Historial", "history"]];
 const ICONS = {
   search: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
   refresh: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
   settings: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10m4 0h2M4 17h2m4 0h10M14 4v6M8 14v6"/></svg>',
   help: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 9a2.5 2.5 0 1 1 4.3 1.7c-.9.8-1.8 1.2-1.8 2.8M12 17.5h.01"/></svg>',
   update: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 19h14"/></svg>',
+  favorite: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>',
+  history: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6L3 9"/><path d="M3 4v5h5M12 8v4l3 2"/></svg>',
 };
 
 const $app = document.getElementById("app");
@@ -414,19 +417,65 @@ function handlePlaybackEnded(channel, position, duration) {
   play(next.id, { zap: true });
 }
 
+function headerSolid() {
+  return S.view !== "home" || window.scrollY > 24;
+}
+
+function updateHeaderState() {
+  const top = $app.querySelector(".top");
+  if (top) top.classList.toggle("is-scrolled", headerSolid());
+}
+
+// El héroe de Inicio muestra un esqueleto hasta que llegan sus metadatos:
+// se piden en cuanto se pinta y se sustituye solo el bloque del héroe.
+function primeHomeHero() {
+  if (S.view !== "home" || S.q.trim()) return;
+  const pending = $app.querySelector('.hero-billboard[data-hero-pending="1"]');
+  if (!pending) return;
+  const type = pending.dataset.heroType;
+  const key = pending.dataset.heroKey;
+  if (!key) return;
+  if (type === "movie") requestCatalogMetadata("movie", key);
+  else if (type === "series") requestCatalogMetadata("series", key);
+}
+
+function refreshHomeHero() {
+  if (S.view !== "home" || S.q.trim()) return;
+  const root = document.getElementById("results") || $app;
+  const active = document.activeElement;
+  const focusSelector = active?.closest?.(".hero-billboard") ? activeSelector() : null;
+  const changed = updateHomeHero(root, {
+    channels: S.channels,
+    seriesIndex: S.seriesIndex,
+    history: S.history,
+    movieMetadata: S.movieMetadata,
+    seriesMetadata: S.seriesMetadata,
+    catalogComplete: S.catalogComplete,
+    hasChannel: channelExists,
+  });
+  if (!changed) return;
+  if (focusSelector) {
+    let el = null;
+    try { el = document.querySelector(focusSelector); } catch { el = null; }
+    el?.focus({ preventScroll: true });
+  }
+  primeHomeHero();
+}
+
 function render() {
   const base = baseViewChannels();
   const list = visibleFrom(base);
   const groups = groupsFor(base);
   S.visibleLimit = S.pageSize;
   $app.innerHTML = `
-    <header class="top">
+    <header class="top${headerSolid() ? " is-scrolled" : ""}">
       <span class="brand">IPTV Local</span>
       <nav class="tabs" role="tablist" aria-label="Secciones">
         ${TABS.map(([k, l]) => `<button type="button" role="tab" class="tab" data-focus data-tab="${k}" aria-selected="${S.view === k}" aria-controls="results">${l}</button>`).join("")}
       </nav>
       <div class="top-actions">
         <button type="button" class="search-trigger" data-focus data-action="search" aria-label="Buscar en el catálogo">${ICONS.search}<span>Buscar</span><kbd aria-hidden="true">/</kbd></button>
+        ${TOP_LINKS.map(([k, l, icon]) => `<button type="button" class="top-link${S.view === k ? " is-active" : ""}" data-focus data-tab="${k}" aria-label="${l}"${S.view === k ? ' aria-current="page"' : ""}>${ICONS[icon]}<span>${l}</span></button>`).join("")}
         <button type="button" class="icon-btn" data-focus data-action="refresh" aria-label="${S.refreshing ? "Actualizando listas…" : "Actualizar listas"}" ${S.refreshing ? "disabled" : ""}>${ICONS.refresh}</button>
         ${isNativeApp ? `<button type="button" class="icon-btn" data-focus data-action="update" aria-label="Actualizar aplicación">${ICONS.update}</button>` : ""}
         <button type="button" class="icon-btn" data-focus data-action="settings" aria-label="Configurar servidor">${ICONS.settings}</button>
@@ -434,11 +483,13 @@ function render() {
       </div>
     </header>
     <nav id="groups" class="groups" aria-label="Categorías" ${groups.length ? "" : "hidden"}>${groupsMarkup(groups)}</nav>
-    <main id="results" role="tabpanel">${contentMarkup(list)}</main>
+    <main id="results" role="tabpanel" class="view-enter">${contentMarkup(list)}</main>
     <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>`;
   updateStatus(resultCount(list));
   observeCatalogCards();
+  primeHomeHero();
+  updateHeaderState();
 }
 
 function renderResults() {
@@ -455,7 +506,9 @@ function renderResults() {
   if (main) main.innerHTML = contentMarkup(list);
   updateStatus(resultCount(list));
   observeCatalogCards();
+  primeHomeHero();
   restoreFocusState(state);
+  updateHeaderState();
 }
 
 function captureFocusState() {
@@ -703,6 +756,7 @@ async function fetchCatalogMetadata(item) {
     pending.delete(item.key);
     catalogMetadataPromises.delete(item.requestKey);
     catalogMetadataActive--;
+    refreshHomeHero();
     if (item.type === "series" && S.view === "series" && S.selectedSeries === item.key) {
       const selector = activeSelector();
       const scrollY = window.scrollY;
@@ -769,6 +823,10 @@ function activeSelector() {
   let inner = null;
   if (d.homeMore) {
     inner = `[data-home-more="${CSS.escape(d.homeMore)}"]${d.homeGroup ? `[data-home-group="${CSS.escape(d.homeGroup)}"]` : ""}`;
+  } else if (el.classList.contains("hero-info-btn") && (d.id || d.series)) {
+    inner = d.series !== undefined
+      ? `.hero-info-btn[data-series="${CSS.escape(d.series)}"]`
+      : `.hero-info-btn[data-id="${CSS.escape(d.id)}"]`;
   } else if (d.historyPlay !== undefined) {
     inner = `[data-id="${CSS.escape(d.id)}"][data-history-play]`;
   } else if (d.fav !== undefined) {
@@ -1697,8 +1755,17 @@ nativeUpdater?.addListener?.("resumed", () => {
   if (["permission", "available", "ready"].includes(updateState.status)) checkUpdate();
 });
 
+let headerScrollFrame = 0;
+window.addEventListener("scroll", () => {
+  if (headerScrollFrame) return;
+  headerScrollFrame = requestAnimationFrame(() => {
+    headerScrollFrame = 0;
+    updateHeaderState();
+  });
+}, { passive: true });
+
 if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !window.Capacitor?.isNativePlatform?.())
-  navigator.serviceWorker.register("sw.js?v=46")
+  navigator.serviceWorker.register("sw.js?v=47")
     .then(registration => registration.update())
     .catch(error => console.error("No se pudo actualizar el service worker", error));
 

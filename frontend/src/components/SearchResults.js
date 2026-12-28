@@ -1,5 +1,4 @@
-import { esc, PosterCard, LiveCard } from "./ChannelGrid.js?v=46";
-
+import { esc, PosterCard, LiveCard } from "./ChannelGrid.js?v=47";
 
 export function SearchResults(channels, {
   q = "", movieMetadata = new Map(), seriesMetadata = new Map(),
@@ -37,8 +36,7 @@ export function SearchResults(channels, {
         <strong>${channels.length} ${channels.length === 1 ? "resultado" : "resultados"}</strong>
         <span>para “${esc(q)}”</span>
       </div>`
-    : `<header class="catalog-head search-head">
-    <p class="series-eyebrow">BÚSQUEDA</p>
+    : `<header class="page-head search-head">
     <h1>Resultados para “${esc(q)}”</h1>
     <p>${channels.length} ${channels.length === 1 ? "coincidencia" : "coincidencias"} en películas, series y canales.</p>
   </header>`;

@@ -1,4 +1,4 @@
-import { esc, PosterCard, LiveCard, posterGridUrl, backdropUrl } from "./ChannelGrid.js?v=46";
+import { esc, PosterCard, LiveCard, posterGridUrl, backdropUrl, tileHue, initialsOf } from "./ChannelGrid.js?v=47";
 
 const ROW_SIZE = 14;
 const HERO_ICONS = {
@@ -85,11 +85,12 @@ function historyCard(item) {
   const status = item.completed ? "Visto" : `Hasta ${formatTime(position)}${duration > 0 ? ` de ${formatTime(duration)}` : ""}`;
   const image = posterGridUrl(item.logo);
   const isLogo = !!item.logo && !/image\.tmdb\.org\/t\/p\//.test(item.logo);
+  const hue = tileHue(title || item.id);
   return `<div class="poster-card-wrap home-history-wrap">
     <button type="button" class="poster-card home-history-card" data-focus data-id="${esc(item.id)}" data-history-play aria-label="Continuar ${esc(title || "contenido")}">
-      <span class="poster-artwork${isLogo ? " logo-fallback" : ""}">
+      <span class="poster-artwork${isLogo ? " logo-fallback" : ""}" style="--h:${hue}">
         ${image ? `<img src="${esc(image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.parentElement.classList.add('has-image')" onerror="this.remove();this.parentElement.classList.remove('has-image')">` : ""}
-        <span class="poster-artwork-fallback" aria-hidden="true">${item.type === "series" ? "SERIE" : "PELÍCULA"}</span>
+        <span class="poster-artwork-fallback" aria-hidden="true"><b>${esc(initialsOf(title || "TV"))}</b><em>${item.type === "series" ? "Serie" : "Película"}</em></span>
         <span class="home-history-progress" aria-hidden="true"><i style="width:${progress}%"></i></span>
       </span>
       <span class="poster-card-info">
@@ -135,10 +136,10 @@ function seriesCard(title, entry, seriesMetadata) {
   });
 }
 
-function mediaRow(title, count, action, cards) {
+function mediaRow(title, count, action, cards, { landscape = false } = {}) {
   const key = `${action?.view || "row"}:${action?.group || ""}:${title}`;
   const more = action
-    ? `<button type="button" class="row-more-card" data-focus data-home-more="${esc(action.view)}"${action.group ? ` data-home-group="${esc(action.group)}"` : ""} aria-label="${esc(action.label || "Ver todo")} ${esc(title)}">
+    ? `<button type="button" class="row-more-card${landscape ? " is-landscape" : ""}" data-focus data-home-more="${esc(action.view)}"${action.group ? ` data-home-group="${esc(action.group)}"` : ""} aria-label="${esc(action.label || "Ver todo")} ${esc(title)}">
         <span class="row-more-art"><span class="row-more-icon" aria-hidden="true">→</span></span>
         <span class="row-more-label"><strong>${esc(action.label || "Ver todo")}</strong><small>${count ? `${count} ${count === 1 ? "título" : "títulos"}` : ""}</small></span>
       </button>`
@@ -155,105 +156,170 @@ function mediaRow(title, count, action, cards) {
   </section>`;
 }
 
-function pickHeroItem({ historyItems, vod, seriesEntries, live, movieMetadata, seriesMetadata }) {
-  // 1. Si hay una película con backdrop ya en caché, es el mejor hero visual.
-  for (const ch of vod.slice(0, ROW_SIZE)) {
-    const meta = movieMetadata.get(ch.id);
-    if (meta?.available && (meta.backdrop_url || meta.poster_url)) {
-      return {
-        eyebrow: "PELÍCULA DESTACADA",
-        title: meta.title || ch.name,
-        meta: [meta.year, Number(meta.rating) > 0 ? `★ ${Number(meta.rating).toFixed(1)}` : "", meta.genres?.slice(0, 2).join(" · ") || ch.group || ""].filter(Boolean),
-        overview: String(meta.overview || "").trim(),
-        backdrop: backdropUrl(meta.backdrop_url || meta.poster_url),
-        isPosterOnly: !meta.backdrop_url,
-        playId: ch.id,
-        infoType: "vod",
-        infoValue: ch.id,
-      };
-    }
-  }
-  // 2. Si hay una serie con backdrop en caché.
-  for (const entry of seriesEntries.slice(0, ROW_SIZE)) {
-    const meta = seriesMetadata.get(entry.title);
-    if (meta?.available && (meta.backdrop_url || meta.poster_url)) {
-      return {
-        eyebrow: "SERIE DESTACADA",
-        title: meta.title || entry.title,
-        meta: [meta.year, Number(meta.rating) > 0 ? `★ ${Number(meta.rating).toFixed(1)}` : "", `${entry.seasons?.length || 1} ${(entry.seasons?.length || 1) === 1 ? "temporada" : "temporadas"}`].filter(Boolean),
-        overview: String(meta.overview || "").trim(),
-        backdrop: backdropUrl(meta.backdrop_url || meta.poster_url),
-        isPosterOnly: !meta.backdrop_url,
-        playId: entry.searchChannel?.id || "",
-        infoType: "series",
-        infoValue: entry.title,
-      };
-    }
-  }
-  // 3. Continuar viendo reciente.
-  const recent = historyItems.find(item => !item.completed);
-  if (recent) {
-    const meta = recent.type === "series" ? seriesMetadata.get(recent.series || recent.title) : movieMetadata.get(recent.id);
-    const title = recent.type === "series" ? (recent.series || recent.title) : (meta?.title || recent.title);
-    const image = backdropUrl(meta?.backdrop_url || meta?.poster_url || recent.logo || "");
+// ---------------------------------------------------------------- Héroe
+
+function movieHero(channel, movieMetadata) {
+  const meta = movieMetadata.get(channel.id);
+  const pending = meta === undefined;
+  const available = meta?.available === true;
+  const logo = posterGridUrl(channel.logo || "");
+  return {
+    key: channel.id,
+    type: "movie",
+    pending,
+    eyebrow: "PELÍCULA",
+    title: pending ? "" : (meta?.title || channel.name),
+    meta: pending ? [] : [
+      meta?.year,
+      Number(meta?.rating) > 0 ? `★ ${Number(meta.rating).toFixed(1)}` : "",
+      available ? (meta?.genres?.slice(0, 2).join(" · ") || channel.group || "") : (channel.group || ""),
+    ].filter(Boolean),
+    overview: available ? String(meta?.overview || "").trim() : "",
+    backdrop: pending ? "" : backdropUrl(meta?.backdrop_url || meta?.poster_url || channel.logo || ""),
+    isPosterOnly: pending || !available || !meta?.backdrop_url,
+    playId: channel.id,
+    infoType: "vod",
+    infoValue: channel.id,
+  };
+}
+
+function seriesHero(entry, seriesMetadata) {
+  const title = entry.title;
+  const meta = seriesMetadata.get(title);
+  const pending = meta === undefined;
+  const available = meta?.available === true;
+  const episodes = entry.episodes || [];
+  const seasons = entry.seasons?.length
+    || new Set(episodes.map(episode => episode.season).filter(value => value != null)).size;
+  const logo = entry.logo || episodes.find(episode => episode.logo)?.logo || "";
+  return {
+    key: title,
+    type: "series",
+    pending,
+    eyebrow: "SERIE",
+    title: pending ? "" : (meta?.title || title),
+    meta: pending ? [] : [
+      meta?.year,
+      Number(meta?.rating) > 0 ? `★ ${Number(meta.rating).toFixed(1)}` : "",
+      `${seasons || 1} ${(seasons || 1) === 1 ? "temporada" : "temporadas"}`,
+    ].filter(Boolean),
+    overview: available ? String(meta?.overview || "").trim() : "",
+    backdrop: pending ? "" : backdropUrl(meta?.backdrop_url || meta?.poster_url || logo),
+    isPosterOnly: pending || !available || !meta?.backdrop_url,
+    playId: entry.searchChannel?.id || episodes[0]?.id || "",
+    infoType: "series",
+    infoValue: title,
+  };
+}
+
+function historyHero(item, movieMetadata, seriesMetadata) {
+  if (item.type === "series") {
+    const title = item.series || item.title || "Serie";
+    const meta = seriesMetadata.get(title);
+    const pending = meta === undefined;
+    const available = meta?.available === true;
     return {
+      key: title,
+      type: "series",
+      pending,
       eyebrow: "CONTINUAR VIENDO",
-      title,
-      meta: [
-        recent.type === "series" && recent.season != null ? `T${recent.season} · E${recent.episode ?? ""}` : (meta?.year || ""),
+      title: pending ? "" : (meta?.title || title),
+      meta: pending ? [] : [
+        item.season != null ? `T${item.season}${item.episode != null ? ` · E${item.episode}` : ""}` : "",
         Number(meta?.rating) > 0 ? `★ ${Number(meta.rating).toFixed(1)}` : "",
-        `Hasta ${formatTime(recent.position)}`,
+        `Hasta ${formatTime(item.position)}`,
       ].filter(Boolean),
-      overview: String(meta?.overview || "").trim(),
-      backdrop: image,
-      isPosterOnly: !meta?.backdrop_url,
-      playId: recent.id,
-      infoType: recent.type === "series" ? "series" : "vod",
-      infoValue: recent.type === "series" ? (recent.series || recent.title) : recent.id,
+      overview: available ? String(meta?.overview || "").trim() : "",
+      backdrop: pending ? "" : backdropUrl(meta?.backdrop_url || meta?.poster_url || posterGridUrl(item.logo || "")),
+      isPosterOnly: pending || !available || !meta?.backdrop_url,
+      playId: item.id,
+      infoType: "series",
+      infoValue: title,
     };
   }
-  // 4. Primera película o canal disponible.
-  if (vod.length) {
-    const ch = vod[0];
-    return {
-      eyebrow: "DESTACADO",
-      title: ch.name,
-      meta: [ch.group || "Película"],
-      overview: "",
-      backdrop: posterGridUrl(ch.logo || ""),
-      isPosterOnly: true,
-      playId: ch.id,
-      infoType: "vod",
-      infoValue: ch.id,
-    };
-  }
-  if (live.length) {
-    const ch = live[0];
-    return {
-      eyebrow: "EN VIVO",
-      title: ch.name,
-      meta: [ch.group || "Canal en vivo"],
-      overview: "",
-      backdrop: ch.logo || "",
-      isPosterOnly: true,
-      playId: ch.id,
-      infoType: "live",
-      infoValue: ch.id,
-    };
-  }
+  const meta = movieMetadata.get(item.id);
+  const pending = meta === undefined;
+  const available = meta?.available === true;
+  return {
+    key: item.id,
+    type: "movie",
+    pending,
+    eyebrow: "CONTINUAR VIENDO",
+    title: pending ? "" : (meta?.title || item.title || "Continuar"),
+    meta: pending ? [] : [
+      meta?.year || item.genre || "",
+      Number(meta?.rating) > 0 ? `★ ${Number(meta.rating).toFixed(1)}` : "",
+      `Hasta ${formatTime(item.position)}`,
+    ].filter(Boolean),
+    overview: available ? String(meta?.overview || "").trim() : "",
+    backdrop: pending ? "" : backdropUrl(meta?.backdrop_url || meta?.poster_url || posterGridUrl(item.logo || "")),
+    isPosterOnly: pending || !available || !meta?.backdrop_url,
+    playId: item.id,
+    infoType: "vod",
+    infoValue: item.id,
+  };
+}
+
+function liveHero(channel) {
+  return {
+    key: channel.id,
+    type: "live",
+    pending: false,
+    eyebrow: "EN VIVO",
+    title: channel.name,
+    meta: [channel.group || "Canal en vivo"],
+    overview: "",
+    backdrop: channel.logo || "",
+    isPosterOnly: true,
+    playId: channel.id,
+    infoType: "live",
+    infoValue: channel.id,
+  };
+}
+
+function pickHeroItem({ historyItems, vod, seriesEntries, live, movieMetadata, seriesMetadata }) {
+  const recent = historyItems.find(item => !item.completed);
+  if (recent) return historyHero(recent, movieMetadata, seriesMetadata);
+  if (vod.length) return movieHero(vod[0], movieMetadata);
+  if (seriesEntries.length) return seriesHero(seriesEntries[0], seriesMetadata);
+  if (live.length) return liveHero(live[0]);
   return null;
 }
 
-function heroMarkup(hero, catalogComplete) {
-  if (!hero) return "";
-  const loading = catalogComplete ? "" : '<span class="hero-loading"><span class="loading-spinner" aria-hidden="true"></span>Cargando catálogo…</span>';
-  const infoBtn = hero.infoType !== "live"
+function heroActions(hero) {
+  const playLabel = hero.eyebrow === "CONTINUAR VIENDO" ? "Continuar" : "Reproducir";
+  const play = hero.playId
+    ? `<button type="button" class="btn hero-btn hero-play-btn" data-focus data-id="${esc(hero.playId)}" data-history-play>${HERO_ICONS.play}<span>${playLabel}</span></button>`
+    : "";
+  const info = hero.infoType !== "live"
     ? `<button type="button" class="btn hero-btn hero-info-btn" data-focus ${hero.infoType === "series" ? `data-series="${esc(hero.infoValue)}"` : `data-id="${esc(hero.infoValue)}"`}>${HERO_ICONS.info}<span>Más información</span></button>`
     : "";
-  const metaHtml = hero.meta.length
+  return play + info;
+}
+
+function heroSkeleton(hero) {
+  const hue = tileHue(hero.infoValue || hero.key);
+  return `<section class="hero-billboard is-loading" data-hero-type="${esc(hero.type)}" data-hero-key="${esc(hero.key)}" data-hero-pending="1" style="--h:${hue}" aria-label="Destacado">
+    <div class="hero-shade" aria-hidden="true"></div>
+    <div class="hero-content">
+      <div class="skeleton sk-eyebrow" aria-hidden="true"></div>
+      <div class="skeleton sk-hero-title" aria-hidden="true"></div>
+      <div class="skeleton sk-hero-meta" aria-hidden="true"></div>
+      <div class="skeleton sk-line" aria-hidden="true"></div>
+      <div class="skeleton sk-line short" aria-hidden="true"></div>
+      <div class="hero-actions">${heroActions(hero)}</div>
+    </div>
+  </section>`;
+}
+
+function heroMarkup(hero, catalogComplete) {
+  if (hero.pending) return heroSkeleton(hero);
+  const hue = tileHue(hero.key || hero.infoValue);
+  const loading = catalogComplete ? "" : '<span class="hero-loading"><span class="loading-spinner" aria-hidden="true"></span>Cargando catálogo…</span>';
+  const metaHtml = hero.meta.length || loading
     ? `<div class="hero-meta">${hero.meta.map(value => `<span>${esc(value)}</span>`).join("")}${loading}</div>`
-    : (loading ? `<div class="hero-meta">${loading}</div>` : "");
-  return `<section class="hero-billboard${hero.isPosterOnly ? " is-poster" : ""}" aria-label="Destacado">
+    : "";
+  return `<section class="hero-billboard${hero.isPosterOnly ? " is-poster" : ""}" data-hero-type="${esc(hero.type)}" data-hero-key="${esc(hero.key)}" style="--h:${hue}" aria-label="Destacado">
     ${hero.backdrop ? `<img class="hero-backdrop" src="${esc(hero.backdrop)}" alt="" loading="eager" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
     <div class="hero-shade" aria-hidden="true"></div>
     <div class="hero-content">
@@ -261,12 +327,45 @@ function heroMarkup(hero, catalogComplete) {
       <h1 class="hero-title">${esc(hero.title)}</h1>
       ${metaHtml}
       ${hero.overview ? `<p class="hero-overview">${esc(hero.overview)}</p>` : ""}
-      <div class="hero-actions">
-        ${hero.playId ? `<button type="button" class="btn hero-btn hero-play-btn" data-focus data-id="${esc(hero.playId)}" data-history-play>${HERO_ICONS.play}<span>Reproducir</span></button>` : ""}
-        ${infoBtn}
-      </div>
+      <div class="hero-actions">${heroActions(hero)}</div>
     </div>
   </section>`;
+}
+
+function homeSkeletonRows() {
+  const cards = '<div class="skeleton sk-card" aria-hidden="true"></div>'.repeat(7);
+  return `<div class="home-skeleton-rows" aria-hidden="true">
+    <div class="home-skeleton-row"><div class="skeleton sk-row-title"></div><div class="sk-row-cards">${cards}</div></div>
+    <div class="home-skeleton-row"><div class="skeleton sk-row-title short"></div><div class="sk-row-cards">${cards}</div></div>
+  </div>`;
+}
+
+// Recalcula y sustituye solo el héroe cuando llegan sus metadatos.
+export function updateHomeHero(root, deps = {}) {
+  if (!root) return false;
+  const existing = root.querySelector(".hero-billboard");
+  if (!existing) return false;
+  const {
+    channels = [], seriesIndex = new Map(), history = new Map(),
+    movieMetadata = new Map(), seriesMetadata = new Map(),
+    catalogComplete = true, hasChannel = null,
+  } = deps;
+  const { vod, live, seriesEntries } = getHomeCatalogData(channels, seriesIndex);
+  const channelIds = hasChannel ? null : new Set(channels.map(channel => channel.id));
+  const exists = id => hasChannel ? hasChannel(id) : channelIds.has(id);
+  const historyItems = [...history.values()]
+    .filter(item => item?.id && exists(item.id))
+    .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))
+    .slice(0, ROW_SIZE);
+  const hero = pickHeroItem({ historyItems, vod, seriesEntries, live, movieMetadata, seriesMetadata });
+  if (!hero || hero.pending) return false;
+  const holder = document.createElement("div");
+  holder.innerHTML = heroMarkup(hero, catalogComplete);
+  const next = holder.firstElementChild;
+  if (!next) return false;
+  if (existing.outerHTML === next.outerHTML) return false;
+  existing.replaceWith(next);
+  return true;
 }
 
 export function Home({
@@ -312,7 +411,7 @@ export function Home({
     rows += mediaRow("Series", seriesEntries.length, { view: "series" }, seriesEntries.slice(0, ROW_SIZE).map(entry => seriesCard(entry.title, entry, seriesMetadata)).join(""));
   }
   if (live.length) {
-    rows += mediaRow("Canales en vivo", live.length, { view: "live" }, live.slice(0, ROW_SIZE).map(channel => LiveCard(channel)).join(""));
+    rows += mediaRow("Canales en vivo", live.length, { view: "live" }, live.slice(0, ROW_SIZE).map(channel => LiveCard(channel)).join(""), { landscape: true });
   }
   for (const group of categoryGroups) {
     const items = categoryItems.get(group) || [];
@@ -324,12 +423,15 @@ export function Home({
   const loading = catalogComplete ? "" : '<p class="home-loading" role="status"><span class="loading-spinner" aria-hidden="true"></span>Cargando el resto del catálogo…</p>';
   if (!rows) {
     return `<section class="home-page">
-      <header class="catalog-head home-head"><p class="series-eyebrow">INICIO</p><h1>Tu catálogo</h1>${loading || "<p>No hay contenido disponible.</p>"}</header>
+      ${hero ? heroMarkup(hero, catalogComplete) : ""}
+      ${catalogComplete
+        ? '<header class="page-head home-head"><h1>Tu catálogo</h1><p>No hay contenido disponible.</p></header>'
+        : `${homeSkeletonRows()}<p class="sr-only" role="status">Cargando el resto del catálogo…</p>`}
     </section>`;
   }
 
   return `<section class="home-page">
-    ${hero ? heroMarkup(hero, catalogComplete) : `<header class="catalog-head home-head"><p class="series-eyebrow">INICIO</p><h1>Tu catálogo</h1>${loading}</header>`}
-    <div class="home-rows">${rows}</div>
+    ${hero ? heroMarkup(hero, catalogComplete) : ''}
+    <div class="home-rows">${rows}${loading}</div>
   </section>`;
 }

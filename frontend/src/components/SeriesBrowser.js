@@ -1,4 +1,7 @@
-import { esc, favButton, PosterCard, backdropUrl } from "./ChannelGrid.js?v=46";
+import { esc, favButton, PosterCard, backdropUrl, tileHue } from "./ChannelGrid.js?v=47";
+
+const BACK_ICON = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+const PLAY_ICON = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z" fill="currentColor" stroke="none"/></svg>';
 
 const compareEpisodes = (a, b) =>
   (a.season ?? Number.MAX_SAFE_INTEGER) - (b.season ?? Number.MAX_SAFE_INTEGER) ||
@@ -36,7 +39,10 @@ export function SeriesBrowser(channels, { selectedSeries, selectedSeason = "all"
   }
 
   if (!seriesEntries.length) {
-    return '<div class="empty">No hay series para mostrar.</div>';
+    return `<section class="series-browser">
+      <header class="page-head"><h1>Series</h1><p>Explora tus series y continúa con cualquier capítulo.</p></header>
+      <div class="empty">No hay series para mostrar.</div>
+    </section>`;
   }
 
   const current = selectedSeries
@@ -44,11 +50,7 @@ export function SeriesBrowser(channels, { selectedSeries, selectedSeason = "all"
     : null;
   if (!current) {
     return `<section class="series-browser">
-      <header class="series-catalog-head">
-        <p class="series-eyebrow">CATÁLOGO</p>
-        <h1>Series</h1>
-        <p>Explora tus series y continúa con cualquier capítulo.</p>
-      </header>
+      <header class="page-head"><h1>Series</h1><p>Explora tus series y continúa con cualquier capítulo.</p></header>
       <div class="catalog-grid">${seriesEntries.slice(0, visibleLimit).map(entry => {
         const title = entry.title;
         const count = countOf(entry);
@@ -85,13 +87,14 @@ export function SeriesBrowser(channels, { selectedSeries, selectedSeason = "all"
   const overview = String(meta?.overview || "").trim();
   const metaLine = [meta?.year, meta?.rating ? `★ ${Number(meta.rating).toFixed(1)}` : "", meta?.genres?.slice(0, 3).join(" · ") || ""]
     .filter(Boolean).map(value => `<span>${esc(value)}</span>`).join("");
+  const hue = tileHue(meta?.title || title);
 
   return `<section class="series-browser series-detail">
-    <div class="series-hero">
+    <div class="series-hero${meta?.backdrop_url ? "" : " is-poster"}" style="--h:${hue}">
       ${background}
-      <div class="series-hero-shade"></div>
+      <div class="series-hero-shade" aria-hidden="true"></div>
+      <button type="button" class="series-back" data-focus data-series-back aria-label="Volver a series">${BACK_ICON}<span>Todas las series</span></button>
       <div class="series-hero-content">
-        <button type="button" class="chip series-back" data-focus data-series-back>‹ Todas las series</button>
         <p class="series-eyebrow">SERIE</p>
         <h1>${esc(meta?.title || title)}</h1>
         ${metaLine ? `<div class="series-meta">${metaLine}</div>` : ""}
@@ -109,11 +112,11 @@ export function SeriesBrowser(channels, { selectedSeries, selectedSeason = "all"
           ? `<button type="button" class="chip" data-focus data-season="none" aria-pressed="${selectedSeason === "none"}">Sin temporada</button>`
           : ""}
       </nav>
-      <div class="episode-list">${renderedEpisodes.map(episode => `<div class="card-wrap">
-        <button type="button" class="episode-card" data-focus data-id="${esc(episode.id)}">
+      <div class="episode-list">${renderedEpisodes.map(episode => `<div class="card-wrap episode-wrap">
+        <button type="button" class="episode-card" data-focus data-id="${esc(episode.id)}" aria-label="${esc(episode.episode_title || episode.name)}">
           <span class="episode-number">${esc(episode.season != null && episode.episode != null ? `T${episode.season} · E${episode.episode}` : "Capítulo")}</span>
           <span class="name">${esc(episode.episode_title || episode.name)}</span>
-          <span class="episode-play-hint">Reproducir capítulo</span>
+          <span class="episode-play-hint" aria-hidden="true">${PLAY_ICON}<span>Reproducir</span></span>
         </button>
         ${favButton(episode.id, favs)}
       </div>`).join("")}</div>

@@ -2,6 +2,21 @@ export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;"
 
 export const fold = s => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
+// Tono estable a partir del texto para que el respaldo de las tarjetas sin
+// imagen tenga identidad propia sin assets externos ni aleatoriedad.
+export function tileHue(value) {
+  const text = String(value || "").trim() || "iptv";
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = (hash * 33 + text.charCodeAt(i)) >>> 0;
+  return hash % 360;
+}
+
+export function initialsOf(value, max = 2) {
+  const parts = String(value || "").trim().split(/\s+/).filter(Boolean).slice(0, max);
+  const initials = parts.map(part => part[0] || "").join("").toUpperCase();
+  return initials || "TV";
+}
+
 export const favoriteIcon = `<svg class="ui-icon favorite-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>`;
 
 export const pct = p => {
@@ -48,13 +63,16 @@ export function PosterCard({ type = "vod", value, title, poster = "", posterIsLo
   const isSeries = type === "series";
   const attr = isSeries ? "data-series" : "data-id";
   const imageSrc = posterGridUrl(poster);
+  const hue = tileHue(title || value);
+  const monogram = initialsOf(title || fallback || value);
+  const kindLabel = type === "series" ? "Serie" : "Película";
   const image = poster
     ? `<img src="${esc(imageSrc)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.parentElement.classList.add('has-image')" onerror="this.remove();this.parentElement.classList.remove('has-image')">`
     : "";
   return `<div class="poster-card-wrap">
     <button type="button" class="poster-card" data-focus ${attr}="${esc(value)}"${isSeries ? "" : ` data-type="${esc(type)}"`} aria-label="${esc(ariaLabel)}">
-      <span class="poster-artwork${posterIsLogo ? " logo-fallback" : ""}">
-        ${image}<span class="poster-artwork-fallback" aria-hidden="true">${esc(fallback)}</span>
+      <span class="poster-artwork${posterIsLogo ? " logo-fallback" : ""}" style="--h:${hue}">
+        ${image}<span class="poster-artwork-fallback" aria-hidden="true"><b>${esc(monogram)}</b><em>${esc(kindLabel)}</em></span>
       </span>
       <span class="poster-card-info">
         <span class="poster-title">${esc(title)}</span>
@@ -66,17 +84,38 @@ export function PosterCard({ type = "vod", value, title, poster = "", posterIsLo
   </div>`;
 }
 
+// Canales en vivo como tiles 16:9: logo centrado sobre un fondo derivado del
+// nombre y, si la lista no trae logo, monograma con el mismo tono.
 export function LiveCard(channel) {
-  return `<div class="card-wrap">
-    <button type="button" class="card" data-focus data-id="${esc(channel.id)}" data-type="${esc(channel.type)}">
-      <span class="logo">${channel.logo ? `<img src="${esc(channel.logo)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</span>
-      <span class="name">${esc(channel.name)}</span>
-      <span class="now">${esc(channel.group || "Sin categoría")}</span>
+  const hue = tileHue(channel.name || channel.group || channel.id);
+  const monogram = initialsOf(channel.name || channel.group || "TV");
+  const group = channel.group && channel.group !== "Sin categoría" ? channel.group : "";
+  const image = channel.logo
+    ? `<img src="${esc(channel.logo)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onload="this.parentElement.classList.add('has-image')" onerror="this.remove();this.parentElement.classList.remove('has-image')">`
+    : "";
+  return `<div class="live-card-wrap">
+    <button type="button" class="live-card" data-focus data-id="${esc(channel.id)}" data-type="${esc(channel.type || "live")}" aria-label="${esc(channel.name)}${group ? `, ${esc(group)}` : ""}">
+      <span class="live-art" style="--h:${hue}">
+        ${image}<span class="live-fallback" aria-hidden="true">${esc(monogram)}</span>
+      </span>
+      <span class="live-info">
+        <span class="live-name">${esc(channel.name)}</span>
+        <span class="live-group">${esc(group || "Sin categoría")}</span>
+      </span>
     </button>
   </div>`;
 }
 
+const PAGE_HEADS = {
+  live: ["En vivo", "Canales disponibles ahora mismo."],
+  vod: ["Películas", "Explora el catálogo y elige qué ver."],
+  favs: ["Mi lista", "Tus películas, series y canales favoritos."],
+};
+
 export function ChannelGrid(channels, { view, q, movieMetadata = new Map() } = {}) {
+  const head = PAGE_HEADS[view]
+    ? `<header class="page-head"><h1>${PAGE_HEADS[view][0]}</h1><p>${PAGE_HEADS[view][1]}</p></header>`
+    : "";
   if (!channels.length) {
     const msg = q
       ? "No hay resultados para tu búsqueda."
@@ -85,12 +124,9 @@ export function ChannelGrid(channels, { view, q, movieMetadata = new Map() } = {
         : view === "favs"
           ? "Todavía no tienes favoritos. Pulsa F o Menú en un canal, o añade una película desde su ficha."
           : "No hay canales para mostrar.";
-    return `<div class="empty">${msg}</div>`;
+    return `${head}<div class="empty">${msg}</div>`;
   }
-  const catalogHeader = view === "vod"
-    ? '<header class="catalog-head"><p class="series-eyebrow">CATÁLOGO</p><h1>Películas</h1><p>Descubre el catálogo y elige qué ver.</p></header>'
-    : "";
-  return `${catalogHeader}<div class="${view === "vod" ? "catalog-grid" : "grid"}">${channels.map(c => {
+  return `${head}<div class="${view === "vod" ? "catalog-grid" : "grid"}">${channels.map(c => {
     if (c.type === "vod") {
       const meta = movieMetadata.get(c.id);
       const hasPoster = !!meta?.poster_url;
