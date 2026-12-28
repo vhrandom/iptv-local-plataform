@@ -1,5 +1,5 @@
-import { api } from "../services/api.js?v=49";
-import { esc } from "./ChannelGrid.js?v=49";
+import { api } from "../services/api.js?v=50";
+import { esc } from "./ChannelGrid.js?v=50";
 
 const ICONS = {
   back: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',

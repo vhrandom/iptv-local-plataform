@@ -123,7 +123,9 @@ main{min-height:40vh}
 .btn.primary{background:#fff;color:#141414;border-color:#fff;font-weight:800}
 .btn.primary:hover,.btn.primary.focused,.chip[aria-pressed=true]:hover{background:#e4e4e4;color:#141414}
 .btn:disabled{opacity:.5;cursor:default}
-[data-focus].focused{position:relative;z-index:2}
+/* Eleva el foco sin tocar el posicionamiento de botones flotantes (cerrar, favorito). */
+[data-focus].focused{z-index:2}
+[data-focus].focused:not(.info-close):not(.update-close):not(.fav-btn){position:relative}
 
 .page-head{padding:clamp(18px,2.2vw,34px) var(--pad-x) clamp(8px,1vw,14px)}
 .page-head h1{margin:0 0 6px;font-size:clamp(24px,2.6vw,40px);font-weight:900;letter-spacing:-.01em;line-height:1.1}
@@ -545,7 +547,10 @@ dialog.info-dialog::backdrop{background:rgba(0,0,0,.86)}
   width:44px;height:44px;padding:0;border-radius:50%;
   border:1px solid rgba(255,255,255,.25);background:rgba(15,15,15,.82);color:#fff;
 }
-.info-close:hover,.info-close.focused{background:#fff;color:#141414}
+/* El botón cerrar conserva su posición fija (top/right) y el icono blanco en todos sus estados. */
+.info-close:hover,.info-close:focus,.info-close:focus-visible,.info-close:active,.info-close.focused{
+  background:rgba(15,15,15,.82);color:#fff;border-color:rgba(255,255,255,.62);
+}
 .info-close .ui-icon{width:20px;height:20px}
 .info-backdrop{position:relative;height:clamp(160px,28vh,300px);overflow:hidden;background:linear-gradient(140deg,hsl(var(--h) 42% 24%),#141414 72%)}
 .info-backdrop img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 24%;opacity:.78}
@@ -655,7 +660,9 @@ dialog.search-panel[open]{display:flex;flex-direction:column}
 dialog.update-dialog{width:min(94vw,560px);max-width:min(94vw,560px);padding:0;overflow:hidden}
 .update-panel{position:relative;padding:clamp(20px,2.4vw,30px)}
 .update-close{position:absolute;top:12px;right:12px;display:grid;place-items:center;width:42px;height:42px;padding:0;border-radius:50%;border:1px solid #303030;background:var(--bg);color:var(--text)}
-.update-close:hover,.update-close.focused{background:#fff;color:#141414}
+.update-close:hover,.update-close:focus,.update-close:focus-visible,.update-close:active,.update-close.focused{
+  background:var(--bg);color:var(--text);border-color:#555;
+}
 .update-close .ui-icon{width:18px;height:18px}
 .update-head{padding-right:46px}
 .update-kicker{display:inline-block;margin-bottom:8px;color:var(--accent);font-size:var(--font-xs);font-weight:800;letter-spacing:.1em;text-transform:uppercase}

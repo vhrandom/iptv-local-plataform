@@ -1,4 +1,4 @@
-import { esc, PosterCard, LiveCard, posterGridUrl, backdropUrl, tileHue, initialsOf } from "./ChannelGrid.js?v=49";
+import { esc, PosterCard, LiveCard, posterGridUrl, backdropUrl, tileHue, initialsOf } from "./ChannelGrid.js?v=50";
 
 const ROW_SIZE = 14;
 const HERO_ICONS = {
