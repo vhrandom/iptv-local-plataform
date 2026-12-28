@@ -1,15 +1,15 @@
-import { api, getBase, setBase, needsServer } from "./services/api.js?v=47";
-import { ChannelGrid, esc, posterGridUrl } from "./components/ChannelGrid.js?v=47";
-import { Home, updateHomeHero } from "./components/Home.js?v=47";
-import { SearchResults } from "./components/SearchResults.js?v=47";
-import { SeriesBrowser } from "./components/SeriesBrowser.js?v=47";
-import { WatchHistory } from "./components/WatchHistory.js?v=47";
-import { MediaPlayer } from "./components/MediaPlayer.js?v=47";
-import { RemoteFocus } from "./components/RemoteFocus.js?v=47";
-import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=47";
-import { renderUpdateDialog, formatBytes } from "./components/UpdateDialog.js?v=47";
-import { buildSearchIndex, createSearchMatcher, searchDedupeKey, isLowQuality } from "./services/search.js?v=47";
-import { createSeriesStore } from "./services/seriesStore.js?v=47";
+import { api, getBase, setBase, needsServer } from "./services/api.js?v=48";
+import { ChannelGrid, esc, posterGridUrl } from "./components/ChannelGrid.js?v=48";
+import { Home, updateHomeHero } from "./components/Home.js?v=48";
+import { SearchResults } from "./components/SearchResults.js?v=48";
+import { SeriesBrowser } from "./components/SeriesBrowser.js?v=48";
+import { WatchHistory } from "./components/WatchHistory.js?v=48";
+import { MediaPlayer } from "./components/MediaPlayer.js?v=48";
+import { RemoteFocus } from "./components/RemoteFocus.js?v=48";
+import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=48";
+import { renderUpdateDialog, formatBytes } from "./components/UpdateDialog.js?v=48";
+import { buildSearchIndex, createSearchMatcher, searchDedupeKey, isLowQuality } from "./services/search.js?v=48";
+import { createSeriesStore } from "./services/seriesStore.js?v=48";
 
 const HISTORY_KEY = "iptv_watch_history_v1";
 const RECENT_SEARCH_KEY = "iptv_recent_searches_v1";
@@ -98,9 +98,19 @@ let searchIndexGeneration = 0;
 let catalogObserver = null;
 const catalogMetadataQueue = [];
 const catalogMetadataPromises = new Map();
+const catalogMetadataItems = new Map();
 let catalogMetadataActive = 0;
 let searchIndexPaused = false;
 let historyPersistTimer = null;
+
+// Precarga de la siguiente fila de Inicio: los metadatos y pósters se piden
+// con prioridad baja para no competir con las tarjetas visibles y se limitan
+// según la memoria del dispositivo (Chromecast/TV de 2 GB).
+const prefetchedHomeRows = new Set();
+const posterPreloadCache = new Map();
+const HOME_PREFETCH_METADATA_LIMIT = isLowRamDevice ? 4 : 8;
+const POSTER_PRELOAD_LIMIT = isLowRamDevice ? 6 : 12;
+let homePrefetchTimer = null;
 
 function seriesSearchIndex(entry) {
   if (!entry._search) {
@@ -467,6 +477,8 @@ function render() {
   const list = visibleFrom(base);
   const groups = groupsFor(base);
   S.visibleLimit = S.pageSize;
+  prefetchedHomeRows.clear();
+  clearTimeout(homePrefetchTimer);
   $app.innerHTML = `
     <header class="top${headerSolid() ? " is-scrolled" : ""}">
       <span class="brand">IPTV Local</span>
@@ -503,7 +515,13 @@ function renderResults() {
     groupsEl.innerHTML = groupsMarkup(groups);
   }
   const main = document.getElementById("results");
-  if (main) main.innerHTML = contentMarkup(list);
+  if (main) {
+    main.innerHTML = contentMarkup(list);
+    if (S.view === "home") {
+      prefetchedHomeRows.clear();
+      clearTimeout(homePrefetchTimer);
+    }
+  }
   updateStatus(resultCount(list));
   observeCatalogCards();
   primeHomeHero();
@@ -713,19 +731,45 @@ function observeCatalogCards() {
   }
 }
 
-function requestCatalogMetadata(type, key) {
+function enqueueCatalogMetadata(entry) {
+  if (!entry.lowPriority) {
+    const firstLow = catalogMetadataQueue.findIndex(queued => queued.lowPriority);
+    if (firstLow >= 0) {
+      catalogMetadataQueue.splice(firstLow, 0, entry);
+      return;
+    }
+  }
+  catalogMetadataQueue.push(entry);
+}
+
+function promoteCatalogMetadata(requestKey) {
+  const item = catalogMetadataItems.get(requestKey);
+  if (item) item.lowPriority = false;
+  const index = catalogMetadataQueue.findIndex(queued => queued.requestKey === requestKey && queued.lowPriority);
+  if (index < 0) return;
+  const [entry] = catalogMetadataQueue.splice(index, 1);
+  entry.lowPriority = false;
+  enqueueCatalogMetadata(entry);
+}
+
+function requestCatalogMetadata(type, key, { prefetch = false } = {}) {
   if (!key) return Promise.resolve(null);
   const map = type === "series" ? S.seriesMetadata : S.movieMetadata;
   const pending = type === "series" ? S.seriesMetadataPending : S.movieMetadataPending;
   if (map.has(key)) return Promise.resolve(map.get(key));
   const requestKey = `${type}:${key}`;
-  if (catalogMetadataPromises.has(requestKey)) return catalogMetadataPromises.get(requestKey);
+  if (catalogMetadataPromises.has(requestKey)) {
+    if (!prefetch) promoteCatalogMetadata(requestKey);
+    return catalogMetadataPromises.get(requestKey);
+  }
 
   let resolveRequest;
   const promise = new Promise(resolve => { resolveRequest = resolve; });
+  const entry = { type, key, requestKey, resolve: resolveRequest, lowPriority: prefetch };
   catalogMetadataPromises.set(requestKey, promise);
+  catalogMetadataItems.set(requestKey, entry);
   pending.add(key);
-  catalogMetadataQueue.push({ type, key, requestKey, resolve: resolveRequest });
+  enqueueCatalogMetadata(entry);
   processCatalogMetadataQueue();
   return promise;
 }
@@ -736,6 +780,76 @@ function processCatalogMetadataQueue() {
     catalogMetadataActive++;
     fetchCatalogMetadata(item);
   }
+}
+
+function warmPoster(url) {
+  const src = posterGridUrl(url);
+  if (!src || posterPreloadCache.has(src)) return;
+  const image = new Image();
+  image.decoding = "async";
+  image.referrerPolicy = "no-referrer";
+  image.src = src;
+  posterPreloadCache.set(src, image);
+  while (posterPreloadCache.size > POSTER_PRELOAD_LIMIT) {
+    posterPreloadCache.delete(posterPreloadCache.keys().next().value);
+  }
+}
+
+function cardMetadataTarget(card) {
+  if (card.dataset.series !== undefined) return { type: "series", key: card.dataset.series };
+  if (card.dataset.type === "vod" && card.dataset.id) return { type: "movie", key: card.dataset.id };
+  if (card.dataset.historyPlay !== undefined && card.dataset.id) {
+    const item = S.history.get(card.dataset.id);
+    if (item?.type === "series") return { type: "series", key: item.series || item.title };
+    if (item?.type === "vod") return { type: "movie", key: item.id };
+  }
+  return null;
+}
+
+function prefetchNextHomeRow(active) {
+  if (S.view !== "home" || S.q.trim()) return;
+  const rows = [...document.querySelectorAll("#results .media-row")];
+  if (!rows.length) return;
+
+  let start = 0;
+  if (!active?.closest?.(".hero-billboard")) {
+    const row = active?.closest?.(".media-row");
+    const index = rows.indexOf(row);
+    if (index < 0) return;
+    start = index + 1;
+  }
+
+  for (let i = start; i < Math.min(rows.length, start + 3); i++) {
+    const row = rows[i];
+    const rowKey = row.dataset.rowKey || `idx-${i}`;
+    if (prefetchedHomeRows.has(rowKey)) continue;
+    const targets = [];
+    const seen = new Set();
+    for (const card of row.querySelectorAll(".poster-card")) {
+      const target = cardMetadataTarget(card);
+      if (!target?.key) continue;
+      const id = `${target.type}:${target.key}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      targets.push(target);
+    }
+    if (!targets.length) continue;
+
+    prefetchedHomeRows.add(rowKey);
+    for (const target of targets.slice(0, HOME_PREFETCH_METADATA_LIMIT)) {
+      requestCatalogMetadata(target.type, target.key, { prefetch: true })
+        .then(data => { if (data?.poster_url) warmPoster(data.poster_url); })
+        .catch(() => {});
+    }
+    break;
+  }
+}
+
+function scheduleHomePrefetch(target) {
+  if (S.view !== "home" || S.q.trim()) return;
+  if (!target?.closest?.(".media-row, .hero-billboard")) return;
+  clearTimeout(homePrefetchTimer);
+  homePrefetchTimer = setTimeout(() => prefetchNextHomeRow(target), 160);
 }
 
 async function fetchCatalogMetadata(item) {
@@ -755,8 +869,9 @@ async function fetchCatalogMetadata(item) {
   } finally {
     pending.delete(item.key);
     catalogMetadataPromises.delete(item.requestKey);
+    catalogMetadataItems.delete(item.requestKey);
     catalogMetadataActive--;
-    refreshHomeHero();
+    if (!item.lowPriority) refreshHomeHero();
     if (item.type === "series" && S.view === "series" && S.selectedSeries === item.key) {
       const selector = activeSelector();
       const scrollY = window.scrollY;
@@ -1369,6 +1484,7 @@ function switchTab(view) {
   S.visibleLimit = S.pageSize;
   render();
   window.scrollTo(0, 0);
+  updateHeaderState();
   if (!focusFirstContent()) focusEl(`[data-tab="${CSS.escape(view)}"]`);
 }
 
@@ -1764,8 +1880,11 @@ window.addEventListener("scroll", () => {
   });
 }, { passive: true });
 
+// Al detenerse el foco en una fila de Inicio se anticipa la siguiente.
+document.addEventListener("focusin", e => scheduleHomePrefetch(e.target));
+
 if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !window.Capacitor?.isNativePlatform?.())
-  navigator.serviceWorker.register("sw.js?v=47")
+  navigator.serviceWorker.register("sw.js?v=48")
     .then(registration => registration.update())
     .catch(error => console.error("No se pudo actualizar el service worker", error));
 
