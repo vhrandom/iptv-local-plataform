@@ -1,4 +1,4 @@
-import { esc, PosterCard, LiveCard } from "./ChannelGrid.js?v=50";
+import { esc, PosterCard, LiveCard } from "./ChannelGrid.js?v=51";
 
 export function SearchResults(channels, {
   q = "", movieMetadata = new Map(), seriesMetadata = new Map(),

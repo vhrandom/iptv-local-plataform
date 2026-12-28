@@ -1,15 +1,15 @@
-import { api, getBase, setBase, needsServer } from "./services/api.js?v=50";
-import { ChannelGrid, esc, posterGridUrl } from "./components/ChannelGrid.js?v=50";
-import { Home, updateHomeHero } from "./components/Home.js?v=50";
-import { SearchResults } from "./components/SearchResults.js?v=50";
-import { SeriesBrowser } from "./components/SeriesBrowser.js?v=50";
-import { WatchHistory } from "./components/WatchHistory.js?v=50";
-import { MediaPlayer } from "./components/MediaPlayer.js?v=50";
-import { RemoteFocus } from "./components/RemoteFocus.js?v=50";
-import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=50";
-import { renderUpdateDialog, formatBytes } from "./components/UpdateDialog.js?v=50";
-import { buildSearchIndex, createSearchMatcher, searchDedupeKey, isLowQuality } from "./services/search.js?v=50";
-import { createSeriesStore } from "./services/seriesStore.js?v=50";
+import { api, getBase, setBase, needsServer } from "./services/api.js?v=51";
+import { ChannelGrid, esc, posterGridUrl } from "./components/ChannelGrid.js?v=51";
+import { Home, updateHomeHero } from "./components/Home.js?v=51";
+import { SearchResults } from "./components/SearchResults.js?v=51";
+import { SeriesBrowser } from "./components/SeriesBrowser.js?v=51";
+import { WatchHistory } from "./components/WatchHistory.js?v=51";
+import { MediaPlayer } from "./components/MediaPlayer.js?v=51";
+import { RemoteFocus } from "./components/RemoteFocus.js?v=51";
+import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=51";
+import { renderUpdateDialog, formatBytes } from "./components/UpdateDialog.js?v=51";
+import { buildSearchIndex, createSearchMatcher, searchDedupeKey, isLowQuality } from "./services/search.js?v=51";
+import { createSeriesStore } from "./services/seriesStore.js?v=51";
 
 const HISTORY_KEY = "iptv_watch_history_v1";
 const RECENT_SEARCH_KEY = "iptv_recent_searches_v1";
@@ -1932,7 +1932,7 @@ window.addEventListener("scroll", () => {
 document.addEventListener("focusin", e => scheduleHomePrefetch(e.target));
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !window.Capacitor?.isNativePlatform?.())
-  navigator.serviceWorker.register("sw.js?v=50")
+  navigator.serviceWorker.register("sw.js?v=51")
     .then(registration => registration.update())
     .catch(error => console.error("No se pudo actualizar el service worker", error));
 
