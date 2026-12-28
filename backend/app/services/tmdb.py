@@ -14,6 +14,7 @@ TMDB_BASE = "https://api.themoviedb.org/3"
 IMAGE_BASE = "https://image.tmdb.org/t/p"
 NOT_FOUND_TTL = 86400
 SEARCH_EXPAND_TTL = 86400
+PERSON_LANGUAGE = "es-MX"
 _search_expand_cache: dict[str, tuple[float, list[str]]] = {}
 
 
@@ -71,6 +72,16 @@ def _image_url(path: str | None, size: str) -> str:
     if not path:
         return ""
     return f"{IMAGE_BASE}/{size}{path}"
+
+
+def _status_message(status: int, not_found: str = "") -> str:
+    if status == 401:
+        return "TMDB rechazó la clave API. Revisa TMDB_API_KEY en el servidor."
+    if status == 429:
+        return "TMDB limitó las peticiones. Inténtalo de nuevo en unos minutos."
+    if status == 404 and not_found:
+        return not_found
+    return f"TMDB respondió con error HTTP {status}."
 
 
 def score_result(item: dict, title: str, year: str | None) -> float:
@@ -445,6 +456,189 @@ async def expand_search_terms(query: str, limit: int = 8) -> list[str]:
 
     _search_expand_cache[cache_key] = (time.time(), terms)
     return list(terms)
+
+
+def normalize_person(item: dict) -> dict:
+    """Ficha mínima de una persona de TMDB para el buscador y la vista de actor."""
+    return {
+        "id": item.get("id"),
+        "name": re.sub(r"\s+", " ", str(item.get("name") or "")).strip(),
+        "profile_url": _image_url(item.get("profile_path"), "w300"),
+        "known_for_department": item.get("known_for_department") or "",
+        "popularity": float(item.get("popularity") or 0),
+    }
+
+
+def _known_for_titles(item: dict) -> list[str]:
+    titles: list[str] = []
+    for credit in item.get("known_for") or []:
+        if credit.get("media_type") not in ("movie", "tv"):
+            continue
+        title = credit.get("title") or credit.get("name") or ""
+        title = re.sub(r"\s+", " ", str(title)).strip()
+        if title and title not in titles:
+            titles.append(title)
+        if len(titles) >= 3:
+            break
+    return titles
+
+
+def normalize_person_credit(item: dict) -> dict | None:
+    """Normaliza una participación de reparto de combined_credits."""
+    media_type = item.get("media_type")
+    if media_type not in ("movie", "tv"):
+        return None
+    is_tv = media_type == "tv"
+    title = item.get("name") if is_tv else item.get("title")
+    original_title = item.get("original_name") if is_tv else item.get("original_title")
+    date_value = item.get("first_air_date") if is_tv else item.get("release_date")
+    if not title:
+        return None
+    try:
+        rating = round(float(item.get("vote_average") or 0), 1)
+    except (TypeError, ValueError):
+        rating = 0.0
+    try:
+        popularity = float(item.get("popularity") or 0)
+    except (TypeError, ValueError):
+        popularity = 0.0
+    return {
+        "media_type": media_type,
+        "tmdb_id": item.get("id"),
+        "title": re.sub(r"\s+", " ", str(title)).strip(),
+        "original_title": re.sub(r"\s+", " ", str(original_title or "")).strip(),
+        "year": str(date_value or "")[:4],
+        "character": re.sub(r"\s+", " ", str(item.get("character") or "")).strip(),
+        "poster_url": _image_url(item.get("poster_path"), "w500"),
+        "rating": rating,
+        "popularity": popularity,
+    }
+
+
+async def search_person(query: str, limit: int = 8) -> dict:
+    """Busca personas en TMDB en es-MX y devuelve perfiles resumidos."""
+    if not settings.TMDB_API_KEY:
+        raise TMDBError("Configura TMDB_API_KEY en el servidor para buscar actores.")
+    clean_query = re.sub(r"\s+", " ", str(query or "")).strip()
+    if len(clean_query) < 2:
+        raise TMDBError("Escribe al menos 2 letras para buscar un actor.")
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=settings.TMDB_TIMEOUT,
+            headers=_tmdb_headers(),
+        ) as client:
+            data = await _tmdb_get(client, "/search/person", {
+                "query": clean_query,
+                "language": PERSON_LANGUAGE,
+                "include_adult": "false",
+            })
+    except httpx.TimeoutException as exc:
+        raise TMDBError("Tiempo de espera agotado al consultar TMDB.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise TMDBError(_status_message(exc.response.status_code)) from exc
+    except httpx.HTTPError as exc:
+        raise TMDBError("No se pudo conectar con TMDB.") from exc
+    except ValueError as exc:
+        raise TMDBError("TMDB devolvió una respuesta no válida.") from exc
+
+    results = []
+    seen: set[int] = set()
+    for item in data.get("results") or []:
+        if item.get("adult"):
+            continue
+        person = normalize_person(item)
+        person_id = person.get("id")
+        if not person_id or person_id in seen or not person["name"]:
+            continue
+        seen.add(person_id)
+        person["known_for"] = _known_for_titles(item)
+        results.append(person)
+        if len(results) >= limit:
+            break
+    return {"available": bool(results), "query": clean_query, "results": results}
+
+
+async def fetch_person(person_id: int) -> dict:
+    """Obtiene la ficha básica de una persona de TMDB."""
+    if not settings.TMDB_API_KEY:
+        raise TMDBError("Configura TMDB_API_KEY en el servidor para ver actores.")
+    try:
+        async with httpx.AsyncClient(
+            timeout=settings.TMDB_TIMEOUT,
+            headers=_tmdb_headers(),
+        ) as client:
+            details = await _tmdb_get(client, f"/person/{int(person_id)}", {
+                "language": PERSON_LANGUAGE,
+            })
+    except httpx.TimeoutException as exc:
+        raise TMDBError("Tiempo de espera agotado al consultar TMDB.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise TMDBError(_status_message(exc.response.status_code, "No se encontró el actor en TMDB.")) from exc
+    except httpx.HTTPError as exc:
+        raise TMDBError("No se pudo conectar con TMDB.") from exc
+    except ValueError as exc:
+        raise TMDBError("TMDB devolvió una respuesta no válida.") from exc
+
+    person = normalize_person(details)
+    if not person.get("id") or not person["name"]:
+        raise TMDBError("TMDB no devolvió una ficha válida para el actor.")
+    person["available"] = True
+    person["source"] = "tmdb"
+    return person
+
+
+async def fetch_person_credits(person_id: int) -> dict:
+    """Obtiene la filmografía combinada (películas y series) como reparto."""
+    if not settings.TMDB_API_KEY:
+        raise TMDBError("Configura TMDB_API_KEY en el servidor para ver la filmografía.")
+    try:
+        async with httpx.AsyncClient(
+            timeout=settings.TMDB_TIMEOUT,
+            headers=_tmdb_headers(),
+        ) as client:
+            data = await _tmdb_get(client, f"/person/{int(person_id)}/combined_credits", {
+                "language": PERSON_LANGUAGE,
+            })
+    except httpx.TimeoutException as exc:
+        raise TMDBError("Tiempo de espera agotado al consultar TMDB.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise TMDBError(_status_message(exc.response.status_code, "No se encontró la filmografía del actor.")) from exc
+    except httpx.HTTPError as exc:
+        raise TMDBError("No se pudo conectar con TMDB.") from exc
+    except ValueError as exc:
+        raise TMDBError("TMDB devolvió una respuesta no válida.") from exc
+
+    cast = sorted(
+        (item for item in (data.get("cast") or []) if item.get("media_type") in ("movie", "tv")),
+        key=lambda item: float(item.get("popularity") or 0),
+        reverse=True,
+    )
+    items: list[dict] = []
+    seen: set[tuple[str, object]] = set()
+    for raw in cast:
+        credit = normalize_person_credit(raw)
+        if not credit or not credit.get("tmdb_id"):
+            continue
+        dedupe_key = (credit["media_type"], credit["tmdb_id"])
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        items.append(credit)
+    return {"available": True, "source": "tmdb", "items": items}
+
+
+def person_search_cache_key(query: str) -> str:
+    folded = _normalize_title(query) or re.sub(r"\s+", " ", str(query or "").strip().casefold())
+    return f"person-search:{folded}"
+
+
+def person_cache_key(person_id: int) -> str:
+    return f"person:{int(person_id)}"
+
+
+def person_credits_cache_key(person_id: int) -> str:
+    return f"person:{int(person_id)}:credits"
 
 
 def series_cache_key(title: str, year: str | None = None) -> str:

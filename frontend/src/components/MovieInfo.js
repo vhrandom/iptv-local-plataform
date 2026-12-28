@@ -1,4 +1,4 @@
-import { esc, backdropUrl, tileHue, initialsOf } from "./ChannelGrid.js?v=52";
+import { esc, backdropUrl, tileHue, initialsOf } from "./ChannelGrid.js?v=53";
 
 const ICONS = {
   close: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
@@ -68,7 +68,9 @@ export function renderMovieInfo(channel, data, favs) {
 
   const overview = String(data?.overview || "").trim();
   const directors = Array.isArray(data?.directors) ? data.directors.filter(Boolean) : [];
-  const cast = Array.isArray(data?.cast) ? data.cast.filter(person => person?.name).slice(0, 12) : [];
+  const cast = Array.isArray(data?.cast)
+    ? data.cast.filter(person => person?.name && person?.id).slice(0, 12)
+    : [];
 
   let infoBlock;
   if (available) {
@@ -82,14 +84,14 @@ export function renderMovieInfo(channel, data, favs) {
     ? `<section class="info-cast" aria-labelledby="castTitle">
         <h3 id="castTitle">Reparto</h3>
         ${cast.length
-          ? `<div class="cast-grid">${cast.map(person => `<article class="cast-card">
-              <div class="cast-photo">
+          ? `<div class="cast-grid">${cast.map(person => `<button type="button" class="cast-card" data-focus data-person-id="${esc(person.id)}" data-person-name="${esc(person.name)}" data-person-photo="${esc(person.profile_url || "")}" aria-label="Ver títulos de ${esc(person.name)}">
+              <span class="cast-photo">
                 <span aria-hidden="true">${esc(initialsOf(person.name, 2))}</span>
                 ${person.profile_url ? `<img src="${esc(person.profile_url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
-              </div>
+              </span>
               <strong>${esc(person.name)}</strong>
               ${person.character ? `<small>${esc(person.character)}</small>` : ""}
-            </article>`).join("")}</div>`
+            </button>`).join("")}</div>`
           : '<p class="info-extra">No hay datos de reparto disponibles.</p>'}
       </section>`
     : "";

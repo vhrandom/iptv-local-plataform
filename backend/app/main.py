@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from .api import channels, metadata, proxy, updater
+from .api import channels, metadata, people, proxy, updater
 from .core.config import ROOT, settings
 from .core.db import init_db
 
@@ -33,6 +33,7 @@ async def cache_headers(request, call_next):
     return response
 app.include_router(channels.router)
 app.include_router(metadata.router)
+app.include_router(people.router)
 app.include_router(proxy.router)
 app.include_router(updater.router)
 

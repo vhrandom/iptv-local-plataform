@@ -46,6 +46,8 @@ export const api = {
   }, 45000),
   seriesCompact: () => req("/api/v1/channels?type=series&compact=1", {}, 60000),
   expandSearch: q => req(`/api/v1/search/expand?q=${encodeURIComponent(q)}`, {}, 10000),
+  personSearch: q => req(`/api/v1/person/search?q=${encodeURIComponent(q)}`, {}, 15000),
+  personCredits: personId => req(`/api/v1/person/${encodeURIComponent(personId)}/credits`, {}, 30000),
   refresh: () => req("/api/v1/refresh", { method: "POST" }, 60000),
   appVersion: () => req("/api/v1/app/version", {}, 10000),
   setFavorite: (channel_id, favorite) => req("/api/v1/favorites", {

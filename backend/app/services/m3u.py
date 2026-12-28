@@ -256,6 +256,9 @@ def parse_m3u(text: str) -> list[dict]:
                     "type": content_type,
                 }
             )
+            tmdb_id = (attrs.get("tvg-tmdb") or attrs.get("tmdb-id") or "").strip()
+            if tmdb_id:
+                cur["tmdb_id"] = tmdb_id
             channels.append(cur)
             cur = None
     return channels

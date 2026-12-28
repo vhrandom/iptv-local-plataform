@@ -327,5 +327,111 @@ class ExpandSearchTests(unittest.TestCase):
         self.assertEqual({c[1]["language"] for c in client.calls}, {"es-MX", "en-US"})
 
 
+class PersonTests(unittest.TestCase):
+    def test_search_person_uses_es_mx_and_normalizes_profiles(self):
+        responses = {
+            "/search/person": FakeResponse(200, {
+                "results": [
+                    {
+                        "id": 31,
+                        "name": "Tom Hanks",
+                        "profile_path": "/tom.jpg",
+                        "known_for_department": "Acting",
+                        "popularity": 88.5,
+                        "adult": False,
+                        "known_for": [
+                            {"media_type": "movie", "title": "Forrest Gump"},
+                            {"media_type": "tv", "name": "Band of Brothers"},
+                        ],
+                    },
+                    {
+                        "id": 99,
+                        "name": "Persona Adulta",
+                        "profile_path": None,
+                        "adult": True,
+                    },
+                ],
+            }),
+        }
+        client = FakeClient(responses)
+        with mock.patch.object(settings, "TMDB_API_KEY", "clave-secreta"), \
+                mock.patch.object(tmdb.httpx, "AsyncClient", return_value=client):
+            data = asyncio.run(tmdb.search_person("tom hanks"))
+
+        self.assertTrue(data["available"])
+        self.assertEqual(len(data["results"]), 1)
+        person = data["results"][0]
+        self.assertEqual(person["name"], "Tom Hanks")
+        self.assertEqual(person["profile_url"], "https://image.tmdb.org/t/p/w300/tom.jpg")
+        self.assertEqual(person["known_for"], ["Forrest Gump", "Band of Brothers"])
+        url, params = client.calls[0]
+        self.assertTrue(url.endswith("/search/person"))
+        self.assertEqual(params["language"], "es-MX")
+        self.assertEqual(params["query"], "tom hanks")
+
+    def test_fetch_person_credits_filters_and_dedupes(self):
+        responses = {
+            "/person/31/combined_credits": FakeResponse(200, {
+                "cast": [
+                    {
+                        "media_type": "movie", "id": 100, "title": "Forrest Gump",
+                        "original_title": "Forrest Gump", "release_date": "1994-07-06",
+                        "character": "Forrest", "poster_path": "/gump.jpg",
+                        "vote_average": 8.8, "popularity": 50,
+                    },
+                    {
+                        "media_type": "movie", "id": 100, "title": "Forrest Gump",
+                        "original_title": "Forrest Gump", "release_date": "1994-07-06",
+                        "character": "Forrest", "poster_path": "/gump.jpg",
+                        "vote_average": 8.8, "popularity": 40,
+                    },
+                    {
+                        "media_type": "tv", "id": 200, "name": "Band of Brothers",
+                        "original_name": "Band of Brothers", "first_air_date": "2001-09-09",
+                        "character": "Narrador", "poster_path": "/bob.jpg",
+                        "vote_average": 8.9, "popularity": 20,
+                    },
+                ],
+            }),
+        }
+        client = FakeClient(responses)
+        with mock.patch.object(settings, "TMDB_API_KEY", "clave-secreta"), \
+                mock.patch.object(tmdb.httpx, "AsyncClient", return_value=client):
+            data = asyncio.run(tmdb.fetch_person_credits(31))
+
+        self.assertTrue(data["available"])
+        self.assertEqual(len(data["items"]), 2)
+        self.assertEqual(data["items"][0]["media_type"], "movie")
+        self.assertEqual(data["items"][0]["title"], "Forrest Gump")
+        self.assertEqual(data["items"][0]["year"], "1994")
+        self.assertEqual(data["items"][0]["poster_url"], "https://image.tmdb.org/t/p/w500/gump.jpg")
+        self.assertEqual(data["items"][1]["media_type"], "tv")
+        self.assertEqual(data["items"][1]["year"], "2001")
+        self.assertEqual(client.calls[0][1]["language"], "es-MX")
+
+    def test_fetch_person_details(self):
+        responses = {
+            "/person/31": FakeResponse(200, {
+                "id": 31,
+                "name": "Tom Hanks",
+                "profile_path": "/tom.jpg",
+                "known_for_department": "Acting",
+                "popularity": 10,
+            }),
+        }
+        client = FakeClient(responses)
+        with mock.patch.object(settings, "TMDB_API_KEY", "clave-secreta"), \
+                mock.patch.object(tmdb.httpx, "AsyncClient", return_value=client):
+            person = asyncio.run(tmdb.fetch_person(31))
+
+        self.assertTrue(person["available"])
+        self.assertEqual(person["name"], "Tom Hanks")
+        self.assertEqual(person["profile_url"], "https://image.tmdb.org/t/p/w300/tom.jpg")
+
+    def test_person_cache_keys_are_distinct(self):
+        self.assertNotEqual(tmdb.person_cache_key(31), tmdb.person_credits_cache_key(31))
+        self.assertNotEqual(tmdb.person_search_cache_key("Tom Hanks"), tmdb.person_cache_key(31))
+
+
 if __name__ == "__main__":
     unittest.main()

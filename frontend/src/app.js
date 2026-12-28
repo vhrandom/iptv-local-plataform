@@ -1,15 +1,16 @@
-import { api, getBase, setBase, needsServer } from "./services/api.js?v=52";
-import { ChannelGrid, esc, posterGridUrl } from "./components/ChannelGrid.js?v=52";
-import { Home, updateHomeHero } from "./components/Home.js?v=52";
-import { SearchResults } from "./components/SearchResults.js?v=52";
-import { SeriesBrowser } from "./components/SeriesBrowser.js?v=52";
-import { WatchHistory } from "./components/WatchHistory.js?v=52";
-import { MediaPlayer } from "./components/MediaPlayer.js?v=52";
-import { RemoteFocus } from "./components/RemoteFocus.js?v=52";
-import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=52";
-import { renderUpdateDialog, formatBytes } from "./components/UpdateDialog.js?v=52";
-import { buildSearchIndex, createSearchMatcher, searchDedupeKey, isLowQuality } from "./services/search.js?v=52";
-import { createSeriesStore } from "./services/seriesStore.js?v=52";
+import { api, getBase, setBase, needsServer } from "./services/api.js?v=53";
+import { ChannelGrid, esc, posterGridUrl } from "./components/ChannelGrid.js?v=53";
+import { Home, updateHomeHero } from "./components/Home.js?v=53";
+import { SearchResults } from "./components/SearchResults.js?v=53";
+import { SeriesBrowser } from "./components/SeriesBrowser.js?v=53";
+import { WatchHistory } from "./components/WatchHistory.js?v=53";
+import { MediaPlayer } from "./components/MediaPlayer.js?v=53";
+import { RemoteFocus } from "./components/RemoteFocus.js?v=53";
+import { renderMovieInfo, renderMovieLoading, updateMovieFavoriteButton } from "./components/MovieInfo.js?v=53";
+import { PersonView } from "./components/PersonView.js?v=53";
+import { renderUpdateDialog, formatBytes } from "./components/UpdateDialog.js?v=53";
+import { buildSearchIndex, createSearchMatcher, searchDedupeKey, isLowQuality } from "./services/search.js?v=53";
+import { createSeriesStore } from "./services/seriesStore.js?v=53";
 
 const HISTORY_KEY = "iptv_watch_history_v1";
 const RECENT_SEARCH_KEY = "iptv_recent_searches_v1";
@@ -56,6 +57,7 @@ const S = {
   movieMetadata: new Map(), movieMetadataPending: new Set(),
   history: loadWatchHistory(),
   infoChannel: null, refreshing: false,
+  person: null, personReturn: null,
   fromHome: false, homeEntry: null,
   seriesReturnView: null, seriesReturnSelector: null,
   pageSize: isLowRamDevice ? 40 : 60,
@@ -90,6 +92,7 @@ const updateState = {
   percent: 0, received: 0, total: 0, error: "", busy: false,
 };
 let searchTimer = null, expandTimer = null, searchTypingTimer = null, statusTimer = null, infoRequestId = 0;
+let personRequestId = 0;
 let searchRequestId = 0;
 const searchCache = new Map();
 let catalogReady = Promise.resolve();
@@ -268,6 +271,7 @@ function searchAll(query, expanded = []) {
 }
 
 function baseViewChannels() {
+  if (S.person) return [];
   const query = S.q.trim();
   if (!query) return S.view === "home" ? S.channels : S.channels.filter(matchesView);
   const expanded = S.searchExpandedQuery === query ? S.searchExpanded : [];
@@ -284,7 +288,7 @@ function visible() {
 }
 
 function groupsFor(base) {
-  if (S.q.trim() || S.view === "home" || S.view === "series" || S.view === "history") return [];
+  if (S.q.trim() || S.person || S.view === "home" || S.view === "series" || S.view === "history") return [];
   const groups = [...new Set(base.map(c => c.group).filter(Boolean))];
   // Evita crear cientos de chips y forzar reflows con listas muy grandes.
   return ["Todos", ...groups.slice(0, 80)];
@@ -319,6 +323,12 @@ function contentMarkup(list) {
     });
   }
   if (S.view === "series") return SeriesBrowser(list, S);
+  if (S.person) {
+    return PersonView(S.person, {
+      movieMetadata: S.movieMetadata,
+      seriesMetadata: S.seriesMetadata,
+    });
+  }
   if (S.view === "history") return WatchHistory([...S.history.values()], S.channels, channelExists);
   const rendered = list.slice(0, S.visibleLimit);
   const more = list.length > rendered.length
@@ -328,6 +338,7 @@ function contentMarkup(list) {
 }
 
 function resultCount(list) {
+  if (S.person) return S.person.data?.items?.length || 0;
   if (S.q.trim()) return list.length;
   if (S.view === "history") return S.history.size;
   if (S.view === "series") return S.seriesIndex.size;
@@ -557,7 +568,8 @@ function restoreFocusState(state) {
 
 const searchPanel = {
   query: "", expanded: [], expandedQuery: "", limit: 60,
-  timer: null, expandTimer: null, requestId: 0,
+  actors: [], actorsQuery: "",
+  timer: null, expandTimer: null, actorTimer: null, requestId: 0,
 };
 let panelObserver = null;
 
@@ -575,9 +587,12 @@ function openSearchPanel(initial = "") {
   searchPanel.query = initial;
   searchPanel.expanded = [];
   searchPanel.expandedQuery = "";
+  searchPanel.actors = [];
+  searchPanel.actorsQuery = "";
   searchPanel.limit = 60;
   clearTimeout(searchPanel.timer);
   clearTimeout(searchPanel.expandTimer);
+  clearTimeout(searchPanel.actorTimer);
   searchPanel.requestId++;
   renderSearchPanel();
   $searchInput.focus({ preventScroll: true });
@@ -588,10 +603,15 @@ function schedulePanelSearch(delay = 140) {
   const q = searchPanel.query.trim();
   clearTimeout(searchPanel.timer);
   clearTimeout(searchPanel.expandTimer);
+  clearTimeout(searchPanel.actorTimer);
   const requestId = ++searchPanel.requestId;
   if (searchPanel.expandedQuery !== q) {
     searchPanel.expanded = [];
     searchPanel.expandedQuery = "";
+  }
+  if (searchPanel.actorsQuery !== q) {
+    searchPanel.actors = [];
+    searchPanel.actorsQuery = "";
   }
   searchPanel.timer = setTimeout(() => {
     if (searchPanel.query.trim() !== q) return;
@@ -605,6 +625,33 @@ function schedulePanelSearch(delay = 140) {
     }
     renderSearchPanel();
   }, delay);
+  const rerenderWhenReady = () => {
+    if (requestId !== searchPanel.requestId || searchPanel.query.trim() !== q) return;
+    if (S.catalogComplete) {
+      renderSearchPanel();
+    } else {
+      catalogReady.then(() => {
+        if (requestId !== searchPanel.requestId || searchPanel.query.trim() !== q) return;
+        renderSearchPanel();
+      });
+    }
+  };
+  if (q.length >= 2) {
+    searchPanel.actorTimer = setTimeout(async () => {
+      if (requestId !== searchPanel.requestId || searchPanel.query.trim() !== q) return;
+      try {
+        const res = await api.personSearch(q);
+        if (requestId !== searchPanel.requestId || searchPanel.query.trim() !== q) return;
+        searchPanel.actors = Array.isArray(res?.results) ? res.results : [];
+        searchPanel.actorsQuery = q;
+      } catch {
+        if (requestId !== searchPanel.requestId || searchPanel.query.trim() !== q) return;
+        searchPanel.actors = [];
+        searchPanel.actorsQuery = q;
+      }
+      rerenderWhenReady();
+    }, 350);
+  }
   if (q.length >= 3) {
     searchPanel.expandTimer = setTimeout(async () => {
       try {
@@ -612,14 +659,7 @@ function schedulePanelSearch(delay = 140) {
         if (requestId !== searchPanel.requestId || searchPanel.query.trim() !== q) return;
         searchPanel.expanded = Array.isArray(res?.terms) ? res.terms : [];
         searchPanel.expandedQuery = q;
-        if (S.catalogComplete) {
-          renderSearchPanel();
-        } else {
-          catalogReady.then(() => {
-            if (requestId !== searchPanel.requestId || searchPanel.query.trim() !== q) return;
-            renderSearchPanel();
-          });
-        }
+        rerenderWhenReady();
       } catch {
         // La búsqueda local sigue funcionando aunque falle la expansión en TMDB.
       }
@@ -657,6 +697,7 @@ function renderSearchPanel() {
     return;
   }
   const expanded = searchPanel.expandedQuery === q ? searchPanel.expanded : [];
+  const actors = searchPanel.actorsQuery === q ? searchPanel.actors : [];
   const results = searchAll(q, expanded);
   $searchResults.innerHTML = SearchResults(results, {
     q,
@@ -665,6 +706,7 @@ function renderSearchPanel() {
     seriesMetadata: S.seriesMetadata,
     seriesIndex: S.seriesIndex,
     visibleLimit: searchPanel.limit,
+    persons: actors,
   });
   observeSearchPanelCards();
 }
@@ -1002,6 +1044,10 @@ function activeSelector() {
     inner = `[data-group="${CSS.escape(d.group)}"]`;
   } else if (d.seriesBack !== undefined) {
     inner = "[data-series-back]";
+  } else if (d.personBack !== undefined) {
+    inner = "[data-person-back]";
+  } else if (d.personRetry !== undefined) {
+    inner = "[data-person-retry]";
   } else if (d.series !== undefined) {
     inner = `[data-series="${CSS.escape(d.series)}"]`;
   } else if (d.season !== undefined) {
@@ -1100,11 +1146,16 @@ function goBack() {
     if (returnView) {
       S.view = returnView;
       render();
-      focusEl(returnSelector, `[data-tab="${CSS.escape(returnView)}"]`);
+      const fallback = returnView === "person" ? "[data-person-back]" : `[data-tab="${CSS.escape(returnView)}"]`;
+      focusEl(returnSelector, fallback);
       return;
     }
     render();
     focusEl(prev ? `[data-series="${CSS.escape(prev)}"]` : "[data-series]");
+    return;
+  }
+  if (S.person) {
+    closePersonView();
     return;
   }
   if (S.fromHome && S.homeEntry) {
@@ -1497,7 +1548,12 @@ async function load() {
 
 function openChannelById(id) {
   const channel = findChannelById(id);
-  if (!channel) return;
+  if (!channel) {
+    if (!S.catalogComplete) {
+      catalogReady.then(() => { if (findChannelById(id)) openChannelById(id); });
+    }
+    return;
+  }
   if (channel.type === "vod") openMovieInfo(channel);
   else play(channel.id);
 }
@@ -1519,8 +1575,110 @@ function openSeriesDetail(title, { returnView = null, returnSelector = null } = 
   requestCatalogMetadata("series", title);
 }
 
+function clearPersonNavigation() {
+  if (!S.person) return;
+  personRequestId++;
+  S.person = null;
+  S.personReturn = null;
+}
+
+async function loadPersonCredits() {
+  const person = S.person;
+  if (!person) return;
+  const requestId = ++personRequestId;
+  try {
+    const data = await api.personCredits(person.id);
+    if (requestId !== personRequestId || S.person !== person) return;
+    S.person = {
+      ...person,
+      name: data?.name || person.name,
+      profile_url: data?.profile_url || person.profile_url,
+      loading: false,
+      error: "",
+      data,
+    };
+    if (S.view !== "person") return;
+    renderResults();
+    focusEl("[data-person-back]");
+  } catch (error) {
+    if (requestId !== personRequestId || S.person !== person) return;
+    S.person = {
+      ...person,
+      loading: false,
+      error: error?.message || "No se pudo consultar TMDB.",
+      data: null,
+    };
+    if (S.view !== "person") return;
+    renderResults();
+    focusEl("[data-person-back]");
+  }
+}
+
+function openPersonView(person, { returnSelector = null, returnScroll = null } = {}) {
+  if (!person?.id) return;
+  resetSearchState();
+  const returnState = S.person && S.personReturn ? S.personReturn : {
+    view: S.view === "person" ? "home" : S.view,
+    group: S.group,
+    selectedSeries: S.selectedSeries,
+    selectedSeason: S.selectedSeason,
+    fromHome: S.fromHome,
+    homeEntry: S.homeEntry,
+    selector: returnSelector,
+    scrollY: returnScroll ?? window.scrollY,
+  };
+  S.personReturn = returnState;
+  S.person = {
+    id: Number(person.id),
+    name: person.name || "",
+    profile_url: person.profile_url || "",
+    loading: true,
+    error: "",
+    data: null,
+  };
+  S.view = "person";
+  S.group = "Todos";
+  S.selectedSeries = null;
+  S.selectedSeason = "all";
+  S.fromHome = false;
+  S.homeEntry = null;
+  S.visibleLimit = S.pageSize;
+  render();
+  window.scrollTo(0, 0);
+  focusEl("[data-person-back]");
+  loadPersonCredits();
+}
+
+function retryPersonView() {
+  if (!S.person) return;
+  S.person = { ...S.person, loading: true, error: "", data: null };
+  renderResults();
+  focusEl("[data-person-back]");
+  loadPersonCredits();
+}
+
+function closePersonView() {
+  const ret = S.personReturn;
+  personRequestId++;
+  S.person = null;
+  S.personReturn = null;
+  S.view = ret?.view && ret.view !== "person" ? ret.view : "home";
+  S.group = ret?.group || "Todos";
+  S.selectedSeries = ret?.selectedSeries || null;
+  S.selectedSeason = ret?.selectedSeason || "all";
+  S.fromHome = !!ret?.fromHome;
+  S.homeEntry = ret?.homeEntry || null;
+  S.visibleLimit = S.pageSize;
+  render();
+  window.scrollTo(0, Number(ret?.scrollY) || 0);
+  if (!focusEl(ret?.selector || null, `[data-tab="${CSS.escape(S.view)}"]`)) {
+    if (!focusFirstContent()) focusEl(`[data-tab="${CSS.escape(S.view)}"]`);
+  }
+}
+
 function switchTab(view) {
   resetSearchState();
+  clearPersonNavigation();
   S.view = view;
   S.group = "Todos";
   S.selectedSeries = null;
@@ -1539,6 +1697,7 @@ function switchTab(view) {
 function openHomeMore(button) {
   const row = button.closest(".media-row");
   resetSearchState();
+  clearPersonNavigation();
   S.view = button.dataset.homeMore;
   S.group = button.dataset.homeGroup || "Todos";
   S.selectedSeries = null;
@@ -1578,8 +1737,10 @@ $app.addEventListener("click", e => {
     else if (action.dataset.action === "update") openUpdateDialog();
     return;
   }
-  const t = e.target.closest("[data-tab],[data-group],[data-home-more],[data-id],[data-series],[data-season],[data-series-back],[data-fav],[data-history-play]");
+  const t = e.target.closest("[data-tab],[data-group],[data-home-more],[data-id],[data-series],[data-season],[data-series-back],[data-person-back],[data-person-retry],[data-fav],[data-history-play]");
   if (!t) return;
+  if (t.dataset.personBack !== undefined) { closePersonView(); return; }
+  if (t.dataset.personRetry !== undefined) { retryPersonView(); return; }
   if (t.dataset.historyPlay !== undefined) { play(t.dataset.id); return; }
   if (t.dataset.fav !== undefined) { toggleFav(t.dataset.fav); return; }
   if (t.dataset.homeMore) {
@@ -1602,7 +1763,8 @@ $app.addEventListener("click", e => {
     if (returnView) {
       S.view = returnView;
       render();
-      focusEl(returnSelector, `[data-tab="${CSS.escape(returnView)}"]`);
+      const fallback = returnView === "person" ? "[data-person-back]" : `[data-tab="${CSS.escape(returnView)}"]`;
+      focusEl(returnSelector, fallback);
       return;
     }
     render(); focusEl(prev ? `[data-series="${CSS.escape(prev)}"]` : "[data-series]");
@@ -1695,9 +1857,12 @@ if ($searchInput) {
     if (!q || q.length < 2) {
       clearTimeout(searchPanel.timer);
       clearTimeout(searchPanel.expandTimer);
+      clearTimeout(searchPanel.actorTimer);
       searchPanel.requestId++;
       searchPanel.expanded = [];
       searchPanel.expandedQuery = "";
+      searchPanel.actors = [];
+      searchPanel.actorsQuery = "";
       renderSearchPanel();
     } else {
       schedulePanelSearch(140);
@@ -1715,10 +1880,16 @@ if ($search) {
   $search.addEventListener("click", e => {
     const clear = e.target.closest?.("[data-search-clear]");
     if (clear) {
+      clearTimeout(searchPanel.timer);
+      clearTimeout(searchPanel.expandTimer);
+      clearTimeout(searchPanel.actorTimer);
+      searchPanel.requestId++;
       $searchInput.value = "";
       searchPanel.query = "";
       searchPanel.expanded = [];
       searchPanel.expandedQuery = "";
+      searchPanel.actors = [];
+      searchPanel.actorsQuery = "";
       searchPanel.limit = 60;
       renderSearchPanel();
       $searchInput.focus({ preventScroll: true });
@@ -1740,6 +1911,8 @@ if ($search) {
       searchPanel.limit = 60;
       searchPanel.expanded = [];
       searchPanel.expandedQuery = "";
+      searchPanel.actors = [];
+      searchPanel.actorsQuery = "";
       schedulePanelSearch(0);
       $searchInput.focus({ preventScroll: true });
       return;
@@ -1753,6 +1926,21 @@ if ($search) {
         next.focus({ preventScroll: true });
         next.scrollIntoView({ block: "nearest" });
       }
+      return;
+    }
+    const person = e.target.closest?.("[data-person-id]");
+    if (person) {
+      if (!$searchResults?.contains(person)) return;
+      const personId = Number(person.dataset.personId);
+      if (!personId) return;
+      rememberSearch(searchPanel.query);
+      const personData = {
+        id: personId,
+        name: person.dataset.personName || "",
+        profile_url: person.dataset.personPhoto || "",
+      };
+      $search.close();
+      openPersonView(personData, { returnSelector: '[data-action="search"]' });
       return;
     }
     const series = e.target.closest?.("[data-series]");
@@ -1783,8 +1971,9 @@ if ($search) {
     panelObserver = null;
     clearTimeout(searchPanel.timer);
     clearTimeout(searchPanel.expandTimer);
+    clearTimeout(searchPanel.actorTimer);
     searchPanel.requestId++;
-    if (player.isOpen || document.querySelector("dialog[open]")) return;
+    if (S.person || player.isOpen || document.querySelector("dialog[open]")) return;
     if ($app.contains(document.activeElement)) return;
     document.querySelector('[data-action="search"]')?.focus({ preventScroll: true });
   });
@@ -1842,6 +2031,21 @@ if ($info) {
       play(channel.id);
       return;
     }
+    const personBtn = e.target.closest?.("[data-person-id]");
+    if (personBtn) {
+      const personId = Number(personBtn.dataset.personId);
+      if (!personId) return;
+      const returnSelector = S.infoReturnSelector;
+      const returnScroll = window.scrollY;
+      const person = {
+        id: personId,
+        name: personBtn.dataset.personName || "",
+        profile_url: personBtn.dataset.personPhoto || "",
+      };
+      $info.close();
+      openPersonView(person, { returnSelector, returnScroll });
+      return;
+    }
     const favBtn = e.target.closest?.("[data-info-fav]");
     if (favBtn && S.infoChannel) {
       const channel = S.infoChannel;
@@ -1863,6 +2067,7 @@ if ($info) {
     const returnSelector = S.infoReturnSelector;
     S.infoChannel = null;
     S.infoReturnSelector = null;
+    if (S.person) return;
     if (channel && S.view === "favs") {
       renderResults();
       if (S.favs.has(channel.id)) focusEl(`[data-id="${CSS.escape(channel.id)}"]`, '[data-tab="favs"]');
@@ -1891,7 +2096,7 @@ const capacitorApp = window.Capacitor?.Plugins?.App;
 if (capacitorApp?.addListener) {
   capacitorApp.addListener("backButton", ({ canGoBack } = {}) => {
     const dialogOpen = !!document.querySelector("dialog[open]");
-    const atRoot = !player.isOpen && !dialogOpen && !S.selectedSeries && !S.q
+    const atRoot = !player.isOpen && !dialogOpen && !S.selectedSeries && !S.person && !S.q
       && S.view === "home" && S.group === "Todos";
     if (!atRoot) { goBack(); return; }
     if (canGoBack) history.back();
@@ -1932,7 +2137,7 @@ window.addEventListener("scroll", () => {
 document.addEventListener("focusin", e => scheduleHomePrefetch(e.target));
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !window.Capacitor?.isNativePlatform?.())
-  navigator.serviceWorker.register("sw.js?v=52")
+  navigator.serviceWorker.register("sw.js?v=53")
     .then(registration => registration.update())
     .catch(error => console.error("No se pudo actualizar el service worker", error));
 

@@ -50,6 +50,17 @@ class ParseM3UTests(unittest.TestCase):
         self.assertEqual(channel["name"], "Channel Name")
         self.assertEqual(channel["series"], "")
 
+    def test_preserves_tvg_tmdb_when_present(self):
+        playlist = (
+            "#EXTM3U\n"
+            '#EXTINF:-1 tvg-type="movie" tvg-tmdb="603" group-title="VOD",Matrix (1999)\n'
+            "https://media.test/movies/matrix.mp4\n"
+        )
+
+        [movie] = parse_m3u(playlist)
+
+        self.assertEqual(movie["tmdb_id"], "603")
+
     def test_commas_inside_quoted_attributes_do_not_leak_into_title(self):
         playlist = (
             "#EXTM3U\n"
